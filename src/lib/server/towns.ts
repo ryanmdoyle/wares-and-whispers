@@ -357,6 +357,106 @@ export async function loadTownsForParty(
 	return out;
 }
 
+export interface Placement {
+	town: string;
+	townId: string;
+	keeper: string;
+	shop: string;
+	/** The party being looked at has heard it. */
+	told: boolean;
+}
+
+/** Where each of the campaign's own rumours is being told now, by bank rumour id. */
+export async function rumourPlacements(
+	db: DbOrTx,
+	campaignId: string,
+	partyId: string,
+	families: Family[]
+): Promise<Record<string, Placement[]>> {
+	const rows = await db.rumour.findMany({
+		where: {
+			campaignId,
+			bankRumourId: { not: null },
+			replacedAt: null,
+			keeper: { replacedAt: null }
+		},
+		select: {
+			bankRumourId: true,
+			heardBy: { where: { partyId }, select: { partyId: true } },
+			keeper: {
+				select: {
+					firstName: true,
+					shop: { select: { name: true, town: { select: { id: true, name: true } } } }
+				}
+			}
+		}
+	});
+	const out: Record<string, Placement[]> = {};
+	for (const r of rows) {
+		(out[r.bankRumourId!] ??= []).push({
+			town: r.keeper.shop.town.name,
+			townId: r.keeper.shop.town.id,
+			keeper: r.keeper.firstName,
+			shop: renderText(r.keeper.shop.name, families),
+			told: r.heardBy.length > 0
+		});
+	}
+	return out;
+}
+
+/** Saved towns with somewhere to keep the must-haves that lack at least one. */
+export async function townsLackingMustHaves(
+	db: DbOrTx,
+	campaignId: string,
+	mustHaves: { name: string }[]
+): Promise<{ id: string; name: string }[]> {
+	const wanted = mustHaves.map((m) => m.name.trim().toLowerCase()).filter(Boolean);
+	if (!wanted.length) return [];
+	const towns = await db.town.findMany({
+		where: { campaignId, shops: { some: {} } },
+		select: {
+			id: true,
+			name: true,
+			shops: { select: { stock: { select: { name: true } } } }
+		}
+	});
+	return towns
+		.filter((t) => {
+			const have = new Set(t.shops.flatMap((s) => s.stock.map((i) => i.name.toLowerCase())));
+			return wanted.some((name) => !have.has(name));
+		})
+		.map(({ id, name }) => ({ id, name }));
+}
+
+/**
+ * Everything a party has bought from each current keeper, by
+ * `${townId}|${shopId}` (the app's shop id). Unlike the shop's sold count,
+ * this is only this party's, and a restock doesn't clear it.
+ */
+export async function partyPurchases(
+	db: DbOrTx,
+	partyId: string
+): Promise<Record<string, { name: string; count: number }[]>> {
+	const rows = await db.purchase.findMany({
+		where: { partyId, keeper: { replacedAt: null } },
+		orderBy: { createdAt: 'asc' },
+		select: {
+			itemName: true,
+			qty: true,
+			shop: { select: { townId: true, type: true, slot: true } }
+		}
+	});
+	const out: Record<string, { name: string; count: number }[]> = {};
+	for (const row of rows) {
+		const key = `${row.shop.townId}|${row.shop.type}-${row.shop.slot}`;
+		const list = (out[key] ??= []);
+		const item = list.find((i) => i.name === row.itemName);
+		if (item) item.count += row.qty;
+		else list.push({ name: row.itemName, count: row.qty });
+	}
+	return out;
+}
+
 /** Names of the campaign's towns, for linking rumours to towns already saved. */
 export async function townNames(db: DbOrTx, campaignId: string) {
 	return db.town.findMany({ where: { campaignId }, select: { id: true, name: true } });

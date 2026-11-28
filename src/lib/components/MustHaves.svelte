@@ -5,11 +5,31 @@
 	import { towns } from '#lib/stores/towns.svelte.ts';
 	import type { Campaign, MustHave } from '#lib/types.ts';
 
-	/** A campaign's town minimums (must-haves): items every one of its towns keeps somewhere. */
-	let { campaign }: { campaign: Campaign } = $props();
+	/**
+	 * A campaign's town minimums (must-haves): items every one of its towns
+	 * keeps somewhere. Pass `campaign` for one saved in this browser, or the
+	 * list and callbacks for one in an account.
+	 */
+	let {
+		campaign,
+		mustHaves,
+		onChange,
+		onStock,
+		lacking: lackingTowns
+	}: {
+		campaign?: Campaign;
+		mustHaves?: MustHave[];
+		/** Saves the new list. */
+		onChange?: (next: MustHave[]) => void | Promise<void>;
+		/** Adds the minimums to saved towns that lack them. Returns how many changed. */
+		onStock?: () => Promise<number>;
+		/** Saved towns that lack some. */
+		lacking?: { name: string }[];
+	} = $props();
 
 	const catalog = new Map(allCatalogItems().map((item) => [item.name.toLowerCase(), item]));
-	const list = $derived(campaign.mustHaves ?? []);
+	const list = $derived(mustHaves ?? campaign?.mustHaves ?? []);
+	const datalistId = $derived(`catalog-items-${campaign?.id ?? 'campaign'}`);
 
 	let name = $state('');
 	let qty = $state(1);
@@ -19,12 +39,18 @@
 
 	/** Saved towns that lack a must-have and have a shop to keep it in. */
 	const lacking = $derived(
-		towns.inCampaign(campaign.id).filter((t) => t.shops.length && missingMustHaves(t, list).length)
+		lackingTowns ??
+			(campaign
+				? towns
+						.inCampaign(campaign.id)
+						.filter((t) => t.shops.length && missingMustHaves(t, list).length)
+				: [])
 	);
 	let stockedCount = $state<number | undefined>(undefined);
 
 	function setList(next: MustHave[]) {
-		campaigns.update(campaign.id, { mustHaves: next });
+		if (onChange) void onChange(next);
+		else if (campaign) campaigns.update(campaign.id, { mustHaves: next });
 		stockedCount = undefined;
 	}
 
@@ -46,12 +72,19 @@
 		setList(list.map((m) => (m === mustHave ? { ...m, qty: next } : m)));
 	}
 
-	function stockSaved() {
-		stockedCount = towns.stockMustHaves(campaign.id);
+	async function stockSaved() {
+		stockedCount = onStock
+			? await onStock()
+			: campaign
+				? towns.stockMustHaves(campaign.id)
+				: 0;
 	}
 </script>
 
-<section class="must-haves" id={campaign.id === campaigns.active.id ? 'town-minimums' : undefined}>
+<section
+	class="must-haves"
+	id={!campaign || campaign.id === campaigns.active.id ? 'town-minimums' : undefined}
+>
 	<h3>Town minimums</h3>
 	<p class="muted intro">
 		Items every town in this campaign keeps somewhere, even one too small to sell them. A shop that
@@ -97,7 +130,7 @@
 			<span>Item</span>
 			<input
 				bind:value={name}
-				list="catalog-items-{campaign.id}"
+				list={datalistId}
 				placeholder="e.g. Potion of healing"
 				autocomplete="off"
 			/>
@@ -113,7 +146,7 @@
 			</label>
 		{/if}
 		<button class="btn small" type="submit" disabled={!name.trim()}>Add</button>
-		<datalist id="catalog-items-{campaign.id}">
+		<datalist id={datalistId}>
 			{#each catalog.values() as item (item.name)}
 				<option value={item.name}></option>
 			{/each}

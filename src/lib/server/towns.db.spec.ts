@@ -25,11 +25,15 @@ import {
 	getTownPage,
 	listTowns,
 	loadTownsForParty,
+	partyPurchases,
 	previewSeedTown,
+	rumourPlacements,
 	saveBookTown,
 	saveSeedTown,
-	stockMustHavesEverywhere
+	stockMustHavesEverywhere,
+	townsLackingMustHaves
 } from './towns.ts';
+import { addBankRumours, updateCampaign } from './campaigns.ts';
 
 const SEED = { seed: 'db-towns', tier: 'large-town' as const, region: 'coastal' as const };
 
@@ -420,5 +424,54 @@ describe.skipIf(!TEST_DATABASE_URL)('towns', () => {
 		expect(page.town.shops.map((s) => s.name)).toEqual(
 			renderSettlement(stored, DEFAULT_FAMILIES).shops.map((s) => s.name)
 		);
+	});
+	it('keeps a party’s purchases through restocks, apart from other parties', async () => {
+		const { campaign, party, townId } = await setup('Ledger');
+		const other = await createParty(db, campaign.id, 'Others');
+		const { town } = await getTownPage(db, campaign, party.id, townId);
+		const shop = town.shops[1];
+		const item = shop.stock.find((i) => i.qty > 2)!;
+		for (let n = 0; n < 2; n++) {
+			await applyTownOp(db, campaign, party.id, townId, {
+				op: 'sell',
+				shopId: shop.id,
+				item: item.name,
+				delta: 1
+			});
+		}
+		await applyTownOp(db, campaign, other.id, townId, {
+			op: 'sell',
+			shopId: shop.id,
+			item: item.name,
+			delta: 1
+		});
+		await applyTownOp(db, campaign, party.id, townId, { op: 'restock' });
+		expect(await partyPurchases(db, party.id)).toEqual({
+			[`${townId}|${shop.id}`]: [{ name: item.name, count: 2 }]
+		});
+		expect(await partyPurchases(db, other.id)).toEqual({
+			[`${townId}|${shop.id}`]: [{ name: item.name, count: 1 }]
+		});
+	});
+
+	it('says where the campaign’s own rumours are told', async () => {
+		const campaign = await createCampaign(db, dm, 'Placements');
+		await addBankRumours(db, campaign.id, { lines: ['The well is cursed.'], truth: 'true' });
+		const updated = await updateCampaign(db, campaign.id, { rumourMode: 'only' });
+		const [party] = await listParties(db, campaign.id);
+		const townId = await saveSeedTown(db, updated, SEED);
+		const placements = Object.values(
+			await rumourPlacements(db, campaign.id, party.id, DEFAULT_FAMILIES)
+		);
+		expect(placements).toHaveLength(1);
+		expect(placements[0][0]).toMatchObject({ townId, told: false });
+	});
+
+	it('finds towns that lack a town minimum', async () => {
+		const { campaign, townId } = await setup('Lacking');
+		expect(await townsLackingMustHaves(db, campaign.id, [{ name: 'Lucky rabbit foot' }])).toEqual([
+			{ id: townId, name: expect.any(String) }
+		]);
+		expect(await townsLackingMustHaves(db, campaign.id, [])).toEqual([]);
 	});
 });

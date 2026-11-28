@@ -1,0 +1,247 @@
+<script lang="ts">
+	import { applyAction, deserialize, enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import MustHaves from '#lib/components/MustHaves.svelte';
+	import type { MustHave } from '#lib/types.ts';
+	import type { PageProps } from './$types';
+
+	let { data, form }: PageProps = $props();
+
+	/** Runs one of this page's form actions from code, then refreshes the page's data. */
+	async function post(action: string, fields: Record<string, string>) {
+		const body = new FormData();
+		for (const [key, value] of Object.entries(fields)) body.append(key, value);
+		const response = await fetch(`?/${action}`, {
+			method: 'POST',
+			body,
+			headers: { 'x-sveltekit-action': 'true' }
+		});
+		const result = deserialize(await response.text());
+		if (result.type === 'success') await invalidateAll();
+		await applyAction(result);
+		return result;
+	}
+
+	async function saveMustHaves(list: MustHave[]) {
+		await post('mustHaves', { list: JSON.stringify(list) });
+	}
+
+	async function stockMustHaves() {
+		const result = await post('stockMustHaves', {});
+		return result.type === 'success' ? Number(result.data?.stocked ?? 0) : 0;
+	}
+
+	/** For `use:enhance`: asks before submitting. */
+	const askFirst =
+		(question: string) =>
+		({ cancel }: { cancel: () => void }) => {
+			if (!confirm(question)) cancel();
+		};
+</script>
+
+<svelte:head>
+	<title>{data.campaign.name} · Wares & Whispers</title>
+</svelte:head>
+
+<header class="head">
+	<h1>{data.campaign.name}</h1>
+	<p class="muted">The campaign's settings, its parties and the items every town keeps.</p>
+</header>
+
+<section class="card block">
+	<h2>Settings</h2>
+	<form
+		method="POST"
+		action="?/settings"
+		use:enhance={() =>
+			async ({ update }) =>
+				update({ reset: false })}
+	>
+		<label class="field">
+			<span>Name</span>
+			<input name="name" value={data.campaign.name} required maxlength="120" />
+		</label>
+		<label class="check">
+			<input type="checkbox" name="avoidRepeats" checked={data.campaign.avoidRepeats} />
+			<span>
+				Avoid repeats
+				<small class="muted">
+					Skip names, quirks and rumors used in this campaign's saved towns. A seed shared from here
+					can differ in those details for someone else.
+				</small>
+			</span>
+		</label>
+		<label class="check">
+			<input type="checkbox" name="standingPrices" checked={data.campaign.standingPrices} />
+			<span>
+				Standing changes prices
+				<small class="muted">
+					Keepers charge a party 10% less when on positive terms and 20% more when on negative
+					terms. Regulars always get any discount their keeper promises.
+				</small>
+			</span>
+		</label>
+		<div class="actions">
+			<button class="btn primary" type="submit">Save settings</button>
+			{#if form && 'saved' in form}<span class="muted" role="status">✓ Saved</span>{/if}
+		</div>
+	</form>
+</section>
+
+<section class="card block" id="parties">
+	<h2>Parties</h2>
+	<p class="muted">
+		Each party keeps its own record: keepers met, standing, rumors heard, what it bought and
+		ordered, and where it is. Stock is shared, so what one party buys is gone for the others. Pages
+		show the party picked here.
+	</p>
+	<ul class="parties">
+		{#each data.parties as party (party.id)}
+			{@const current = party.id === data.party.id}
+			<li class:current>
+				<form class="rename" method="POST" action="?/renameParty" use:enhance>
+					<input type="hidden" name="partyId" value={party.id} />
+					<label>
+						<span class="visually-hidden">Party name</span>
+						<input name="name" value={party.name} required maxlength="120" />
+					</label>
+					<button class="btn small" type="submit">Rename</button>
+				</form>
+				{#if current}
+					<span class="badge">Shown</span>
+				{:else}
+					<form method="POST" action="?/chooseParty" use:enhance>
+						<input type="hidden" name="partyId" value={party.id} />
+						<button class="btn small" type="submit">Show this party</button>
+					</form>
+				{/if}
+				{#if data.parties.length > 1}
+					<form
+						method="POST"
+						action="?/deleteParty"
+						use:enhance={askFirst(
+							`Delete ${party.name} and everything it did? The towns stay. This can't be undone.`
+						)}
+					>
+						<input type="hidden" name="partyId" value={party.id} />
+						<button class="btn small danger" type="submit">Delete</button>
+					</form>
+				{/if}
+			</li>
+		{/each}
+	</ul>
+	<form class="add-party" method="POST" action="?/createParty" use:enhance>
+		<label>
+			<span class="visually-hidden">New party</span>
+			<input name="name" placeholder="A second party, e.g. The Tuesday group" maxlength="120" />
+		</label>
+		<button class="btn small" type="submit">Add party</button>
+	</form>
+</section>
+
+<section class="card block">
+	<MustHaves
+		mustHaves={data.mustHaves}
+		onChange={saveMustHaves}
+		onStock={stockMustHaves}
+		lacking={data.lacking}
+	/>
+</section>
+
+<section class="card block danger-zone">
+	<h2>Delete campaign</h2>
+	<p class="muted">Deletes every town, family change, rumor and party in it.</p>
+	<form
+		method="POST"
+		action="?/deleteCampaign"
+		use:enhance={askFirst(
+			`Delete ${data.campaign.name} and everything in it? This can't be undone.`
+		)}
+	>
+		<button class="btn danger" type="submit">Delete {data.campaign.name}</button>
+	</form>
+</section>
+
+<style>
+	.head p {
+		margin: 0 0 1rem;
+	}
+	.block {
+		padding: 1rem;
+		margin-bottom: 1rem;
+	}
+	.block h2 {
+		margin-top: 0;
+	}
+	form {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.75rem;
+	}
+	.field,
+	.check {
+		align-self: stretch;
+	}
+	.field span {
+		display: block;
+		font-size: 0.85rem;
+		font-weight: 600;
+		margin-bottom: 0.25rem;
+	}
+	.field input {
+		max-width: 28rem;
+	}
+	.check {
+		display: flex;
+		gap: 0.5rem;
+		align-items: flex-start;
+		font-size: 0.92rem;
+	}
+	.check input {
+		width: auto;
+		margin-top: 0.2rem;
+	}
+	.check small {
+		display: block;
+	}
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+	}
+	.parties {
+		list-style: none;
+		padding: 0;
+		margin: 0 0 0.75rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+	.parties li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 0.75rem;
+	}
+	.parties form,
+	.add-party {
+		flex-direction: row;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.rename input,
+	.add-party input {
+		width: min(100%, 18rem);
+	}
+	.badge {
+		font-size: 0.75rem;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--accent);
+		font-weight: 700;
+	}
+	.danger-zone {
+		--frame: var(--danger);
+	}
+</style>
