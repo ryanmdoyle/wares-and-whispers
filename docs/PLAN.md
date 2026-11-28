@@ -7,6 +7,34 @@ All of this work happens on the `claude/app-architecture-schema-n851fx` branch. 
 deploying the current static site to GitHub Pages (the workflow only runs on `main`), so nothing
 here touches the live site until the branch is merged at cutover.
 
+## Where things stand (28 November 2026)
+
+**Done**
+
+- The code for phases 1 to 6 is on this branch and tested (unit, database and browser
+  walkthroughs). Nothing is deployed yet.
+- **Supabase:** a free organization called "Wares & Whispers", separate from your other projects
+  so this app gets its own allowances (5 GB of transfer a month and so on; they're per
+  organization), with a project called "Wares & Whispers". The settings recommended at creation:
+  region East US (North Virginia), next to Vercel's `iad1`; Data API off; GitHub not connected
+  (the schema is Prisma's migrations). Worth a glance to confirm the region.
+- **Sign-in:** email and password only for now. Discord and Google stay off; the sign-in page only
+  offers what `SIGN_IN_PROVIDERS` names, and unset means email only.
+
+**Next**
+
+1. **A domain.** A new one (about $11 a year for a `.com` at Cloudflare's registrar) or a
+   subdomain of the domain you already have on Cloudflare (free). Email needs it: providers only
+   send from a domain you've verified.
+2. **An email sender: SendGrid.** Make an account, verify the domain (Settings → Sender
+   Authentication, which gives DNS records to add in Cloudflare), create an API key with Mail
+   Send access, and put it in Supabase (step 5 of "Setting up Supabase"). SendGrid has had no free
+   plan since 2025: 60 days at 100 emails a day, then $19.95 a month. Resend is the free
+   alternative (3,000 a month, 100 a day), with its settings in the same step. If class-kudos
+   already sends through one of them, reuse that account and domain.
+3. The rest of "Setting up Supabase" (steps 3, 4 and 7), then "Setting up Vercel", then the first
+   migration (3.4).
+
 ## Decisions
 
 | Question     | Decision                                                                                                            |
@@ -118,10 +146,21 @@ Postgres.
 4. **Authentication → Emails → Confirm signup:** so confirmation links work even when opened in
    a different browser, change the link to
    `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email`.
-5. **Authentication → Emails → SMTP:** Supabase's built-in sender is for testing only. Add
-   Resend or Postmark before real people sign up.
-6. **Project Settings → Data API:** optional belt and braces. Every table already has RLS on
-   with no policies, so the publishable key can't read anything.
+5. **Authentication → Emails → SMTP Settings:** Supabase's built-in sender only delivers to your
+   own team's addresses, a couple an hour, so anyone else's sign-up email never arrives until
+   this is set. Turn on custom SMTP with a sender like `no-reply@yourdomain.com`, named
+   "Wares & Whispers", and:
+   - **SendGrid:** host `smtp.sendgrid.net`, port `465`, username `apikey` (that word), password
+     the API key.
+   - **Resend:** host `smtp.resend.com`, port `465`, username `resend`, password the API key (or
+     let Resend's Supabase integration fill it in).
+
+   Then send yourself a sign-up to check it arrives, and raise **Authentication → Rate Limits →
+   emails sent per hour** if it's too low.
+
+6. **Data API:** off (offered when creating the project, or Project Settings → Data API). The app
+   never uses it. Even on, every table has RLS on with no policies, so the publishable key can't
+   read anything.
 7. **Realtime → Settings:** leave public channels allowed (the default). Player pages listen on
    a public channel per campaign; the messages carry no data.
 

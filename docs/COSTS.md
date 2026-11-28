@@ -21,6 +21,9 @@ them.
 | Address      | A subdomain of your own domain, or `*.vercel.app` | n/a   | $0   |
 | Code         | GitHub                                            | Free  | $0   |
 
+SendGrid, if you use it for email instead of Resend, has had no free plan since 2025: a 60-day
+trial at 100 emails a day, then $19.95 a month.
+
 A new `.com` would be about $11 a year at Cloudflare's at-cost registrar. A subdomain of the
 domain you already have there (say `wares.yourdomain.com`, a DNS record pointing at Vercel)
 costs nothing.
@@ -170,7 +173,8 @@ None of these is needed yet. In rough order of what they'd save:
   [Realtime pricing](https://supabase.com/docs/guides/realtime/pricing),
   [Project pausing](https://supabase.com/docs/guides/platform/free-project-pausing),
   [Broadcast](https://supabase.com/docs/guides/realtime/broadcast)
-- [Resend pricing](https://resend.com/pricing)
+- [Resend pricing](https://resend.com/pricing);
+  [SendGrid's free plan retirement](https://www.twilio.com/en-us/changelog/sendgrid-free-plan)
 - [Cloudflare Registrar .com price](https://actualdatabase.com/domain-price-per-year/)
 - [Netlify credit-based plans](https://docs.netlify.com/manage/accounts-and-billing/billing/billing-for-credit-based-plans/credit-based-pricing-plans/)
   and [Deno Deploy pricing](https://deno.com/deploy/pricing) were also considered: Netlify's free
