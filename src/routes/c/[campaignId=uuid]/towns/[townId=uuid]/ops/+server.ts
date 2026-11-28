@@ -9,5 +9,7 @@ export const prerender = false;
 export const POST: RequestHandler = async (event) => {
 	const { campaign, party, db } = await dmAccess(event, { api: true });
 	const op = parseOp(await event.request.json());
+	// The DM's own notes change nothing players see, so open player pages aren't told.
+	if (op.op === 'notes' || op.op === 'note') event.locals.announce = false;
 	return json(await applyTownOp(db, campaign, party.id, event.params.townId, op));
 };

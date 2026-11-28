@@ -1,28 +1,72 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { PUBLIC_SUPABASE_PUBLISHABLE_KEY, PUBLIC_SUPABASE_URL } from '$app/env/public';
 	import { coalesce } from '#lib/live.ts';
 	import { getRegion } from '#lib/data/regions.ts';
 	import { getTier } from '#lib/data/tiers.ts';
 	import { formatPrice } from '#lib/money.ts';
-	import type { PlayerShop, PlayerTown } from '#lib/playerview.ts';
+	import type { PlayerShop, PlayerTown, PlayerUpdate, PlayerView } from '#lib/playerview.ts';
 	import { RELATIONS } from '#lib/tracking.ts';
 	import { onMount } from 'svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
-	const view = $derived(data.view);
+	/** What the party knows. Changes replace parts of it (one town, the lists) as they come in. */
+	let view = $derived<PlayerView>(data.view);
 	const here = $derived(view.towns.find((t) => t.id === view.hereId));
 	const elsewhere = $derived(view.towns.filter((t) => t.id !== view.hereId));
 
-	/** Listening for the DM's changes as they happen (else checking every 30 seconds). */
+	/** Listening for the DM's changes as they happen (else checking every minute). */
 	let live = $state(false);
 
+	/** What to fetch on the next refresh: everything, or just these towns. */
+	let wanted = { all: false, towns: new Set<string>(), seq: '' };
+
+	async function getJson<T>(path: string): Promise<T> {
+		const response = await fetch(`${page.url.pathname.replace(/\/$/, '')}/${path}`);
+		if (!response.ok) throw new Error(String(response.status));
+		return response.json() as Promise<T>;
+	}
+
+	/** Fetches what the pings since the last refresh asked for, and nothing else. */
+	async function refresh() {
+		const { all, towns, seq } = wanted;
+		wanted = { all: false, towns: new Set(), seq: '' };
+		const query = seq ? `?seq=${seq}` : '';
+		if (all) {
+			view = await getJson<PlayerView>(`view${query}`);
+			return;
+		}
+		for (const townId of towns) {
+			const update = await getJson<PlayerUpdate>(`town/${townId}${query}`);
+			if (!update.town) continue; // a town this party doesn't know
+			const town = update.town;
+			const known = view.towns.some((t) => t.id === town.id);
+			view = {
+				...view,
+				hereId: update.hereId,
+				heard: update.heard,
+				orders: update.orders,
+				bought: update.bought,
+				towns: known ? view.towns.map((t) => (t.id === town.id ? town : t)) : [town, ...view.towns]
+			};
+		}
+	}
+
 	onMount(() => {
-		// Pings from the server say something changed; this page then fetches
-		// its own view again, a couple of seconds apart at most.
-		const refresher = coalesce(() => invalidateAll());
+		// Pings say what changed: a town, or (without one) something across the
+		// campaign. Bursts are folded into one refresh, a couple of seconds apart.
+		const refresher = coalesce(refresh);
+		const want = (townId: string | undefined, seq: string) => {
+			if (townId) wanted.towns.add(townId);
+			else wanted.all = true;
+			// Asked for after the newest change, the answer covers every change before it,
+			// and players asking about the same newest change share one database read.
+			if (seq && (!wanted.seq || Number(seq) > Number(wanted.seq))) wanted.seq = seq;
+			refresher.ping();
+		};
 		let stop = () => {};
+		let connectedBefore = false;
 		if (PUBLIC_SUPABASE_URL && PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
 			void import('@supabase/supabase-js').then(({ createClient }) => {
 				const client = createClient(PUBLIC_SUPABASE_URL!, PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
@@ -30,23 +74,29 @@
 				});
 				const channel = client
 					.channel(view.topic)
-					.on('broadcast', { event: 'changed' }, () => refresher.ping())
+					.on('broadcast', { event: 'changed' }, ({ payload }) => {
+						const message = payload as { townId?: unknown; seq?: unknown };
+						want(
+							typeof message.townId === 'string' ? message.townId : undefined,
+							typeof message.seq === 'number' ? String(message.seq) : ''
+						);
+					})
 					.subscribe((status) => {
 						const was = live;
 						live = status === 'SUBSCRIBED';
-						// Back after a dropped connection: catch up on anything missed.
-						if (live && !was) refresher.ping();
+						// Back after a dropped connection (not the first connect): catch up.
+						if (live && !was && connectedBefore) want(undefined, '');
+						if (live) connectedBefore = true;
 					});
 				stop = () => void client.removeChannel(channel);
 			});
 		}
-		// A slow check as well, in case live updates aren't available or drop.
+		// Only without live updates: check once a minute while the page is on screen.
 		let lastPoll = Date.now();
 		const timer = setInterval(() => {
-			const every = live ? 15 * 60_000 : 30_000;
-			if (document.visibilityState !== 'visible' || Date.now() - lastPoll < every) return;
+			if (live || document.visibilityState !== 'visible' || Date.now() - lastPoll < 60_000) return;
 			lastPoll = Date.now();
-			refresher.ping();
+			want(undefined, '');
 		}, 10_000);
 		return () => {
 			clearInterval(timer);
@@ -154,7 +204,7 @@
 	<h1>{view.party}</h1>
 	<p class="muted">
 		{view.campaign} · what your party knows ·
-		{#if live}<span class="live">● live</span>{:else}checks for changes every 30 seconds{/if}
+		{#if live}<span class="live">● live</span>{:else}checks for changes every minute{/if}
 	</p>
 </header>
 

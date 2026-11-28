@@ -289,46 +289,45 @@ export async function listTowns(
 	campaignId: string,
 	party: { id: string; currentTownId: string | null }
 ): Promise<TownSummary[]> {
-	const towns = await db.town.findMany({
-		where: { campaignId },
-		orderBy: { createdAt: 'desc' },
-		select: {
-			id: true,
-			name: true,
-			tier: true,
-			region: true,
-			population: true,
-			origin: true,
-			createdAt: true,
-			shops: {
-				orderBy: { position: 'asc' },
-				select: {
-					type: true,
-					keepers: {
-						where: { replacedAt: null },
-						select: { id: true, rumours: { where: { replacedAt: null }, select: { id: true } } }
-					}
-				}
-			}
-		}
-	});
-	const met = new Set(
-		(
-			await db.partyKeeper.findMany({
-				where: { partyId: party.id, metAt: { not: null } },
-				select: { keeperId: true }
-			})
-		).map((k) => k.keeperId)
-	);
-	const heard = new Set(
-		(
-			await db.partyRumour.findMany({ where: { partyId: party.id }, select: { rumourId: true } })
-		).map((r) => r.rumourId)
-	);
-	return towns
+	// Postgres counts the shops, visits and rumours itself, so only a few numbers
+	// per town come back rather than every keeper and rumour in the campaign.
+	const rows = await db.$queryRaw<
+		{
+			id: string;
+			name: string;
+			tier: string;
+			region: string;
+			population: number;
+			origin: string;
+			createdAt: Date;
+			shopTypes: string[] | null;
+			visited: number;
+			rumours: number;
+			told: number;
+		}[]
+	>`
+		SELECT t.id, t.name, t.tier, t.region, t.population, t.origin::text AS origin, t."createdAt",
+			(SELECT array_agg(s.type ORDER BY s.position) FROM "Shop" s WHERE s."townId" = t.id) AS "shopTypes",
+			(SELECT count(*)::int FROM "Shop" s
+				JOIN "Keeper" k ON k."shopId" = s.id AND k."replacedAt" IS NULL
+				JOIN "PartyKeeper" pk ON pk."keeperId" = k.id AND pk."partyId" = ${party.id}::uuid
+					AND pk."metAt" IS NOT NULL
+				WHERE s."townId" = t.id) AS visited,
+			(SELECT count(*)::int FROM "Shop" s
+				JOIN "Keeper" k ON k."shopId" = s.id AND k."replacedAt" IS NULL
+				JOIN "Rumour" r ON r."keeperId" = k.id AND r."replacedAt" IS NULL
+				WHERE s."townId" = t.id) AS rumours,
+			(SELECT count(*)::int FROM "Shop" s
+				JOIN "Keeper" k ON k."shopId" = s.id AND k."replacedAt" IS NULL
+				JOIN "Rumour" r ON r."keeperId" = k.id AND r."replacedAt" IS NULL
+				JOIN "PartyRumour" pr ON pr."rumourId" = r.id AND pr."partyId" = ${party.id}::uuid
+				WHERE s."townId" = t.id) AS told
+		FROM "Town" t
+		WHERE t."campaignId" = ${campaignId}::uuid
+		ORDER BY t."createdAt" DESC`;
+	return rows
 		.map((t) => {
-			const keepers = t.shops.flatMap((s) => s.keepers);
-			const rumours = keepers.flatMap((k) => k.rumours);
+			const shopTypes = (t.shopTypes ?? []) as ShopType[];
 			return {
 				id: t.id,
 				name: t.name,
@@ -337,12 +336,12 @@ export async function listTowns(
 				population: t.population,
 				fromBook: t.origin === 'book',
 				createdAt: t.createdAt,
-				shopTypes: t.shops.map((s) => s.type as ShopType),
+				shopTypes,
 				progress: {
-					shops: t.shops.length,
-					visited: keepers.filter((k) => met.has(k.id)).length,
-					rumours: rumours.length,
-					told: rumours.filter((r) => heard.has(r.id)).length
+					shops: shopTypes.length,
+					visited: t.visited,
+					rumours: t.rumours,
+					told: t.told
 				},
 				here: t.id === party.currentTownId
 			};
@@ -751,6 +750,23 @@ const MAKES_SOMETHING = new Set<TownOp['op']>([
 	'addShop'
 ]);
 
+/**
+ * Changes that edit existing shops in place (no new keepers, rumours, shops or
+ * stock lists), whose result is exactly what the database then holds.
+ */
+const KEEPS_SHAPE = new Set<TownOp['op']>([
+	'visited',
+	'told',
+	'relation',
+	'note',
+	'sell',
+	'notes',
+	'editRumour',
+	'rename',
+	'addItem',
+	'removeItem'
+]);
+
 /** The town after a change, and what the writer should know about it. */
 interface Change {
 	next: Settlement;
@@ -803,7 +819,10 @@ function change(op: TownOp, view: Settlement, context: CampaignContext): Change 
 				})
 			};
 		case 'addItem':
-			return { next: addStockItem(view, op.shopId, op.item) };
+			// Prices are stored in whole copper pieces, so the answer uses the same.
+			return {
+				next: addStockItem(view, op.shopId, { ...op.item, price: toCp(op.item.price) / 100 })
+			};
 		case 'removeItem':
 			return { next: removeStockItem(view, op.shopId, op.name) };
 		case 'notes': {
@@ -851,7 +870,12 @@ export async function applyTownOp(
 			context,
 			standingPrices: campaign.standingPrices
 		});
-		const after = await loadTown(tx, campaign.id, townId, partyId);
+		// For changes that only edit what's there, the town is exactly what was just
+		// written, so it isn't read back (tests check the two agree). Changes that add,
+		// replace or restock shops are read back for the new rows.
+		const after = KEEPS_SHAPE.has(op.op)
+			? { ...loaded, view: result.next }
+			: await loadTown(tx, campaign.id, townId, partyId);
 		return townPage(tx, partyId, after, context.families);
 	});
 }

@@ -1,9 +1,9 @@
 # What Wares & Whispers costs to run
 
-**Short version: $0 a month for your own games, with room for a few dozen groups before
-anything costs money.** The first limit you'd reach is Supabase's free database transfer
-(about 90 three-hour sessions a month). The cheapest fixes at that point are making player
-pages read less (see "Staying free for longer") or Supabase Pro at $25 a month.
+**Short version: $0 a month for your own games, with room for roughly 90 groups playing
+weekly before anything costs money.** The first limit you'd reach is Supabase's free database
+transfer (about 400 three-hour sessions a month). The next fixes at that point are in "If it
+gets close", or Supabase Pro at $25 a month.
 
 Prices and allowances were checked on 28 November 2026 against the providers' pricing pages
 and recent write-ups (sources at the end). They change, so check them before relying on
@@ -55,26 +55,73 @@ ever stops fitting.
 
 A three-hour session: you plus five players with the player link open. You open about 60
 pages, preview 20 towns, save 5, and make about 165 changes (visits, sales, notes, rumours,
-15 rerolls). Each change pings the five player pages, which refresh (no more than once every
-two seconds), plus a backup check every 15 minutes.
+15 rerolls). Each change players could see sends one ping naming the town; player pages that
+know that town fetch just that town (no more than once every two seconds), and the five of them
+share one database read. Nothing polls while live updates are connected.
 
-| Allowance (per month)                    | Free amount     | One session uses                  | Sessions per month before the limit |
-| ---------------------------------------- | --------------- | --------------------------------- | ----------------------------------- |
-| Supabase database transfer (egress)      | 5 GB            | ~56 MB                            | **~90**                             |
-| Vercel function requests                 | 1,000,000       | ~800                              | ~1,200                              |
-| Vercel active CPU                        | 4 hours         | ~10 seconds                       | ~1,400                              |
-| Supabase Realtime messages               | 2,000,000       | ~1,000                            | ~2,000                              |
-| Supabase Realtime connections at once    | 200             | 5 per table                       | ~40 tables at the same moment       |
-| Supabase database size                   | 500 MB          | ~25 KB per saved town             | ~20,000 towns                       |
-| Supabase sign-ins (monthly active users) | 50,000          | DMs only (players don't sign in)  | 50,000 DMs                          |
-| Resend email                             | 3,000 (100/day) | sign-up and password-reset emails | plenty                              |
+| Allowance (per month)                     | Free amount     | One session uses                    | Sessions per month before the limit |
+| ----------------------------------------- | --------------- | ----------------------------------- | ----------------------------------- |
+| Supabase database transfer (egress)       | 5 GB            | ~12 MB (~20 MB at worst)            | **~400** (~250 at worst)            |
+| Vercel edge requests (pages, data, files) | 1,000,000       | ~1,200                              | ~800                                |
+| Vercel function requests                  | 1,000,000       | ~1,000 (fewer when the CDN answers) | ~1,000                              |
+| Vercel active CPU                         | 4 hours         | ~10 seconds                         | ~1,400                              |
+| Supabase Realtime messages                | 2,000,000       | ~1,000                              | ~2,000                              |
+| Supabase Realtime connections at once     | 200             | 5 per table                         | ~40 tables at the same moment       |
+| Supabase database size                    | 500 MB          | ~25 KB per saved town               | ~20,000 towns                       |
+| Supabase sign-ins (monthly active users)  | 50,000          | DMs only (players don't sign in)    | 50,000 DMs                          |
+| Resend email                              | 3,000 (100/day) | sign-up and password-reset emails   | plenty                              |
 
-Where the database transfer goes in a session: about 12 MB for the DM (a change reads its
-town twice, ~52 KB; a reroll ~82 KB; a page ~27 KB) and about 44 MB for player pages (each
-refresh reads the party's known towns, ~79 KB for six towns).
+Static files (scripts, styles, images) come from Vercel's CDN: they count as edge requests,
+not function requests, and browsers keep them after the first visit.
 
-Static files (scripts, styles, images) come from Vercel's CDN and don't count as function
-requests.
+### Where the database transfer goes
+
+Measured as bytes read from Postgres, in a campaign with 40 saved towns where the party knows
+six:
+
+| Request                                       | Before | Now   |
+| --------------------------------------------- | ------ | ----- |
+| Open a town page                              | 27 KB  | 27 KB |
+| A change (visit, sale, note, standing…)       | 52 KB  | 30 KB |
+| Reroll a shop                                 | 82 KB  | 80 KB |
+| Saved towns list                              | 70 KB  | 8 KB  |
+| Player: whole view (six towns)                | 79 KB  | 46 KB |
+| Player: one town after a change there         | n/a    | 15 KB |
+| Player: ping about a town the party can't see | 79 KB  | 1 KB  |
+
+A session, before and now:
+
+| Where                                 | Before     | Now                     |
+| ------------------------------------- | ---------- | ----------------------- |
+| Player pages refreshing after changes | ~40 MB     | ~2 MB (~10 MB at worst) |
+| Player pages' backup checks           | ~5 MB      | none while live         |
+| Player pages opening and reconnecting | (in above) | ~2 MB                   |
+| DM's changes                          | ~8 MB      | ~6 MB                   |
+| DM's pages, previews and saves        | ~4 MB      | ~2 MB                   |
+| **Total**                             | **~56 MB** | **~12 MB**              |
+
+"At worst" is if players never share a read: say each of the five lands on a different
+server at the same moment.
+
+What changed to get there:
+
+- **Pings name the town.** Player pages fetch only that town (plus the lists of rumours,
+  orders and purchases), not everything the party knows. A ping about a town the party can't
+  see costs one tiny request, so prep work on other towns costs players nothing. The DM's own
+  notes don't ping at all.
+- **Players share one read per change.** Each ping carries a sequence number. The five players
+  ask for the same address, so Vercel's CDN answers four of them (and the server remembers the
+  answer for 30 seconds in case two arrive together).
+- **Player pages read only what players see**: the shops the party has been to, not every
+  shop in every town with its rumours and notes.
+- **No checking while live.** The once-a-minute check runs only when live updates aren't
+  connected, and only while the page is on screen. A reconnect (a phone waking up) fetches
+  once.
+- **Changes read the town once.** Most changes (visits, sales, notes, standing, rumours told,
+  renames, stock edits) no longer read the town back after writing it; the answer is built
+  from what was just written, and a test checks it matches a fresh read.
+- **The saved towns list counts in Postgres** instead of reading every town to count its
+  visits and rumours.
 
 ## What happens at a limit
 
@@ -98,19 +145,17 @@ requests.
    get paid perks (premium features, say), that's closer to commercial: move to Cloudflare
    Workers Paid ($5) or Vercel Pro ($20) then.
 
-## Staying free for longer
+## If it gets close
 
-In rough order of how much database transfer they'd save, none needed yet:
+None of these is needed yet. In rough order of what they'd save:
 
-- **Only refresh players who can see the change.** Put the changed town's id in the ping, and
-  player pages skip refreshes for towns their party doesn't know. Prep work on other towns
-  would then cost nothing.
-- **Send players a difference instead of the whole view.** A sale would send one item's new
-  count, not the party's whole known world.
-- **Read less per change.** Changes reload the town after writing; building the answer from
-  what was just written would halve each change's reads.
-- **Cache the player view** for a few seconds, so five players refreshing together cost one
-  read.
+- **Write simple changes straight to their rows.** A visit or a sale still reads the whole
+  town first (~27 KB) so the server can run the same code the browser runs. Updating just the
+  rows it touches would be ~1 KB, cutting the DM's share by more than half, at the cost of a
+  second version of each of those changes to keep in step.
+- **Send players the difference.** A sale would send one item's new count instead of the
+  town.
+- **Supabase Pro** ($25 a month) raises database transfer to 250 GB.
 
 ## Sources
 

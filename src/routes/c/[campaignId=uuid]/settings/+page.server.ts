@@ -57,6 +57,8 @@ export const actions = {
 		const { partyId } = await form(event.request);
 		const party = await requireParty(db, campaign.id, String(partyId));
 		rememberParty(event.cookies, campaign.id, party.id);
+		// Only changes which party the DM's pages show.
+		event.locals.announce = false;
 	},
 
 	createParty: async (event) => {

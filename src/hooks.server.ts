@@ -7,7 +7,7 @@ import { PUBLIC_SUPABASE_PUBLISHABLE_KEY, PUBLIC_SUPABASE_URL } from '$app/env/p
 import { afterResponse, closeDb, openDb } from '#platform';
 import type { Db } from '#lib/server/db.ts';
 import { DEV_COOKIE, DEV_USER } from '#lib/server/devauth.ts';
-import { announce, campaignTopic, changedCampaign } from '#lib/server/realtime.ts';
+import { announce, campaignTopic, whatChanged } from '#lib/server/realtime.ts';
 
 /** Supabase for one request, keeping its sign-in cookies in step with the browser's. */
 function supabaseFor(event: RequestEvent): SupabaseClient | null {
@@ -58,19 +58,24 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return response;
 	} finally {
 		if (db) closeDb(db);
-		// Tell the campaign's open player pages to fetch again, after responding.
-		const campaignId = changedCampaign(
+		// Tell the campaign's open player pages what changed, after responding.
+		const changed = whatChanged(
 			event.request.method,
 			event.route.id,
 			response?.status ?? 500,
-			event.params
+			event.params,
+			event.locals.announce
 		);
-		if (campaignId && PUBLIC_SUPABASE_URL && PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
+		if (changed && PUBLIC_SUPABASE_URL && PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
 			afterResponse(
 				announce({
 					url: PUBLIC_SUPABASE_URL,
 					key: PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-					topic: campaignTopic(campaignId)
+					topic: campaignTopic(changed.campaignId),
+					message: {
+						...(changed.townId && { townId: changed.townId }),
+						seq: Date.now() * 1000 + Math.floor(Math.random() * 1000)
+					}
 				}).catch((err) => console.warn('Live update not sent:', err))
 			);
 		}

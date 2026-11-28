@@ -195,21 +195,23 @@ Postgres.
 - [x] 🤖 6.2 `src/lib/server/player.ts` builds what players see from scratch. A test checks
       quirks, bargaining, notes, untold rumours, rumour truth and unvisited shops never appear.
 - [x] 🤖 6.3 `/play/[token]`: where the party is, towns they know, shops they've visited with
-      stock at _their_ prices, rumours heard, orders, purchases, "Where can we buy…?". Refreshes
-      itself every 30 seconds while open.
+      stock at _their_ prices, rumours heard, orders, purchases, "Where can we buy…?".
 - [ ] 🧑 6.4 Supabase Realtime: nothing to set up (step 7 of "Setting up Supabase")
-- [x] 🤖 6.5 Every change under a campaign sends an empty "changed" broadcast on its channel
-      after responding (`src/lib/server/realtime.ts`); open player pages refresh their own view,
-      at most once every two seconds, and show "live". Without Realtime they check every 30
-      seconds. Tested end to end against a stand-in Realtime server with the real supabase-js.
+- [x] 🤖 6.5 Every change players could see sends a "changed" broadcast on the campaign's
+      channel after responding (`src/lib/server/realtime.ts`), naming the town (or none, for
+      changes across the campaign) and a sequence number, never what changed. Open player pages
+      fetch just that town, at most once every two seconds, and show "live"; players asking about
+      the same change share one read (CDN and a short in-memory memo). Without Realtime they
+      check once a minute while on screen. Tested end to end against a stand-in Realtime server
+      with the real supabase-js.
 
 **Milestone:** players follow along on their phones while you run the session.
 
 ### Known gaps and things to watch
 
 - **Free-plan limits.** See [COSTS.md](COSTS.md). The first one a busy app would reach is
-  Supabase's 5 GB of database transfer a month, mostly player pages refreshing; it lists ways
-  to cut that before paying.
+  Supabase's 5 GB of database transfer a month (~400 sessions); it shows where the transfer
+  goes and what's left to cut before paying.
 - **Shop cards count every party's sales.** On a town's page, "left" and the card's bought list
   use the shop's shared sold count (since the last restock). The Party page and player view use
   each party's own purchases. Only matters with two or more parties.

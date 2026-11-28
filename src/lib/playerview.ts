@@ -54,3 +54,12 @@ export interface PlayerShop {
 	/** What it can order in, at the party's prices. */
 	orderable: { name: string; price: number; wait: string }[];
 }
+
+/** The lists that change with almost anything the party does. */
+export type PlayerLists = Pick<PlayerView, 'hereId' | 'heard' | 'orders' | 'bought'>;
+
+/**
+ * A refresh of one town after a change there: the town as the party sees it
+ * (null if the party doesn't know it) and the lists, which may have changed too.
+ */
+export type PlayerUpdate = { town: null } | ({ town: PlayerTown } & PlayerLists);

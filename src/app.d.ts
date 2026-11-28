@@ -2,6 +2,7 @@
 // for information about these interfaces
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Db } from '#lib/server/db.ts';
+import type { Announcement } from '#lib/server/realtime.ts';
 
 declare global {
 	namespace App {
@@ -17,6 +18,11 @@ declare global {
 			user: SignedInUser | null;
 			/** Postgres for this request. Opened the first time it's used. */
 			readonly db: Db;
+			/**
+			 * What open player pages should hear about this request's change, when
+			 * the route knows better than the defaults (see `whatChanged`).
+			 */
+			announce?: Announcement;
 		}
 		// interface PageData {}
 		// interface PageState {}

@@ -1,21 +1,30 @@
 import { error } from '@sveltejs/kit';
 import { keeperName } from '#lib/edit.ts';
 import { familyForShop } from '#lib/generator.ts';
-import { roundPrice } from '#lib/money.ts';
-import { heardRumours, pendingOrders } from '#lib/party.ts';
-import type { PlayerShop, PlayerTown, PlayerView } from '#lib/playerview.ts';
-import { partyPrices, relationOf, remaining } from '#lib/tracking.ts';
-import type { Family, Settlement, Shop } from '#lib/types.ts';
+import { fromCp, roundPrice } from '#lib/money.ts';
+import type {
+	PlayerLists,
+	PlayerShop,
+	PlayerTown,
+	PlayerUpdate,
+	PlayerView
+} from '#lib/playerview.ts';
+import { renderText } from '#lib/render.ts';
+import { partyPrices } from '#lib/tracking.ts';
+import type { Family, FamilyRole, Relation, Shop, ShopType, TierId, RegionId } from '#lib/types.ts';
 import { campaignFamilies, requireParty } from './campaigns.ts';
 import type { Db, DbOrTx } from './db.ts';
 import { campaignTopic } from './realtime.ts';
-import { loadTownsForParty, partyPurchases } from './towns.ts';
+import { shopKey } from './rows.ts';
 
 /*
  * The player link: one per party, a long random token in the URL. Anyone with
- * it sees what that party knows, and nothing else. Everything here is built
- * from scratch for players rather than trimmed from the DM's data, so a field
- * added to towns later can't leak by accident.
+ * it sees what that party knows, and nothing else.
+ *
+ * Everything here is read with its own narrow queries and built from scratch
+ * for players, rather than trimmed from the DM's data: a field added to towns
+ * later can't leak by accident, and a refresh reads only what players see
+ * (shops the party has been to, not every shop in every town).
  */
 
 /** A new unguessable token: 24 random bytes, URL-safe. */
@@ -41,100 +50,302 @@ export async function closePlayerLink(db: DbOrTx, campaignId: string, partyId: s
 	await db.party.update({ where: { id: partyId }, data: { playerToken: null } });
 }
 
-const price = (gp: number) => roundPrice(gp);
+type LinkedParty = Awaited<ReturnType<typeof partyByToken>>;
 
-function playerShop(shop: Shop, family: Family, standingPrices: boolean): PlayerShop {
-	const { factor } = partyPrices(shop, standingPrices);
-	return {
-		id: shop.id,
-		type: shop.type,
-		name: shop.name,
-		keeper: keeperName(shop.keeper, family),
-		family: { name: family.groupName, emblem: family.emblem, color: family.color },
-		greeting: shop.keeper.greeting,
-		standing: relationOf(shop) ?? 'neutral',
-		stock: shop.stock
-			.filter((item) => remaining(item) !== 0)
-			.map((item) => ({
-				name: item.name,
-				category: item.category,
-				price: price(item.price * factor),
-				left: remaining(item),
-				...(item.note && { note: item.note }),
-				...(item.rarity && { rarity: item.rarity })
-			})),
-		orderable: shop.specialOrders.map((o) => ({
-			name: o.name,
-			price: price(o.price * factor),
-			wait: o.wait
-		}))
-	};
-}
-
-function playerTown(town: Settlement, families: Family[], standingPrices: boolean): PlayerTown {
-	const family = (shop: Shop) => families.find((f) => f.id === familyForShop(shop.type))!;
-	return {
-		id: town.id,
-		name: town.name,
-		tier: town.tier,
-		region: town.region ?? 'heartland',
-		population: town.population,
-		...(town.description && { description: town.description }),
-		shops: town.shops
-			.filter((shop) => shop.visited)
-			.map((shop) => playerShop(shop, family(shop), standingPrices)),
-		shopTotals: town.shopTotals
-	};
-}
-
-/** What the party with this player link knows. A wrong or turned-off link is a 404. */
-export async function playerView(db: Db, token: string): Promise<PlayerView> {
+/** The party a player link belongs to. A wrong or turned-off link is a 404. */
+async function partyByToken(db: Db, token: string) {
 	const party = token
-		? await db.party.findUnique({ where: { playerToken: token }, include: { campaign: true } })
+		? await db.party.findUnique({
+				where: { playerToken: token },
+				select: {
+					id: true,
+					name: true,
+					campaignId: true,
+					currentTownId: true,
+					campaign: { select: { name: true, standingPrices: true } }
+				}
+			})
 		: null;
 	if (!party) error(404, 'This player link is not in use.');
+	return party;
+}
 
+/** Towns the party knows: ones it has been told about or done anything in, and where it is. */
+async function knownTownIds(db: Db, party: LinkedParty): Promise<Set<string>> {
 	const known = await db.partyTown.findMany({
 		where: { partyId: party.id },
 		select: { townId: true }
 	});
-	const townIds = new Set(known.map((k) => k.townId));
-	if (party.currentTownId) townIds.add(party.currentTownId);
-	const families = await campaignFamilies(db, party.campaignId);
-	const towns = await loadTownsForParty(db, party.campaignId, party.id, families, [...townIds], {
-		stock: 'visited'
-	});
-	const standingPrices = party.campaign.standingPrices;
-	const shopName = new Map(
-		towns.flatMap((t) => t.shops.map((s): [string, string] => [`${t.id}|${s.id}`, s.name]))
-	);
+	const ids = new Set(known.map((k) => k.townId));
+	if (party.currentTownId) ids.add(party.currentTownId);
+	return ids;
+}
 
+/** What a keeper the party has met charges it, compared with the list price. */
+function priceFactor(standing: Relation | null, bargaining: string, standingPrices: boolean) {
+	const shop = {
+		visited: true,
+		keeper: { relation: standing ?? undefined, bargaining: { label: bargaining, modifier: 0 } }
+	} as unknown as Shop;
+	return partyPrices(shop, standingPrices).factor;
+}
+
+const price = (cp: number, factor: number) => roundPrice(fromCp(cp) * factor);
+
+/** The towns, with only the shops whose current keeper the party has met. */
+async function playerTowns(
+	db: Db,
+	party: LinkedParty,
+	families: Family[],
+	townIds: string[]
+): Promise<PlayerTown[]> {
+	if (!townIds.length) return [];
+	const towns = await db.town.findMany({
+		where: { id: { in: townIds }, campaignId: party.campaignId },
+		orderBy: { createdAt: 'desc' },
+		select: {
+			id: true,
+			name: true,
+			tier: true,
+			region: true,
+			population: true,
+			description: true,
+			shopTotals: true
+		}
+	});
+	const met = await db.partyKeeper.findMany({
+		where: {
+			partyId: party.id,
+			metAt: { not: null },
+			keeper: { replacedAt: null, shop: { townId: { in: townIds } } }
+		},
+		select: {
+			standing: true,
+			keeper: {
+				select: {
+					firstName: true,
+					surname: true,
+					familyRole: true,
+					greeting: true,
+					bargaining: true,
+					shop: {
+						select: {
+							townId: true,
+							type: true,
+							slot: true,
+							position: true,
+							name: true,
+							orderable: true,
+							stock: {
+								orderBy: { position: 'asc' },
+								select: {
+									name: true,
+									category: true,
+									priceCp: true,
+									qty: true,
+									sold: true,
+									note: true,
+									rarity: true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	});
+
+	const shops = new Map<string, (PlayerShop & { position: number })[]>();
+	for (const { standing, keeper } of met) {
+		const { shop } = keeper;
+		const family = families.find((f) => f.id === (keeper.familyRole as FamilyRole))!;
+		const factor = priceFactor(standing, keeper.bargaining, party.campaign.standingPrices);
+		const offers = shop.orderable as unknown as { name: string; priceCp: number; wait: string }[];
+		const list = shops.get(shop.townId) ?? [];
+		list.push({
+			position: shop.position,
+			id: shopKey(shop.type, shop.slot),
+			type: shop.type as ShopType,
+			name: renderText(shop.name, families),
+			keeper: keeperName(
+				{ firstName: keeper.firstName, surname: keeper.surname ?? undefined },
+				family
+			),
+			family: {
+				name: renderText(family.groupName, families),
+				emblem: family.emblem,
+				color: family.color
+			},
+			greeting: renderText(keeper.greeting, families),
+			standing: standing ?? 'neutral',
+			stock: shop.stock
+				.map((item) => ({ item, left: item.qty === null ? -1 : Math.max(0, item.qty - item.sold) }))
+				.filter(({ left }) => left !== 0)
+				.map(({ item, left }) => ({
+					name: item.name,
+					category: item.category,
+					price: price(item.priceCp, factor),
+					left,
+					...(item.note && { note: item.note }),
+					...(item.rarity && { rarity: item.rarity as PlayerShop['stock'][number]['rarity'] })
+				})),
+			orderable: offers.map((o) => ({
+				name: o.name,
+				price: price(o.priceCp, factor),
+				wait: o.wait
+			}))
+		});
+		shops.set(shop.townId, list);
+	}
+
+	return towns.map((town) => ({
+		id: town.id,
+		name: town.name,
+		tier: town.tier as TierId,
+		region: town.region as RegionId,
+		population: town.population,
+		...(town.description && { description: town.description }),
+		shops: (shops.get(town.id) ?? [])
+			.sort((a, b) => a.position - b.position)
+			.map(({ position: _position, ...shop }) => shop),
+		shopTotals: town.shopTotals as PlayerTown['shopTotals']
+	}));
+}
+
+/** Rumours heard (newest first), orders waiting, and everything bought. */
+async function playerLists(db: Db, party: LinkedParty, families: Family[]): Promise<PlayerLists> {
+	const heard = await db.partyRumour.findMany({
+		where: { partyId: party.id },
+		orderBy: { heardAt: 'desc' },
+		select: {
+			rumour: {
+				select: {
+					text: true,
+					keeper: {
+						select: {
+							firstName: true,
+							shop: { select: { name: true, town: { select: { id: true, name: true } } } }
+						}
+					}
+				}
+			}
+		}
+	});
+	const orders = await db.specialOrder.findMany({
+		where: { partyId: party.id, collectedAt: null },
+		orderBy: { placedAt: 'asc' },
+		select: {
+			itemName: true,
+			priceCp: true,
+			wait: true,
+			placedAt: true,
+			keeper: {
+				select: {
+					bargaining: true,
+					parties: { where: { partyId: party.id }, select: { standing: true } }
+				}
+			},
+			shop: { select: { name: true, town: { select: { name: true } } } }
+		}
+	});
+	const purchases = await db.purchase.findMany({
+		where: { partyId: party.id },
+		orderBy: { createdAt: 'asc' },
+		select: {
+			itemName: true,
+			qty: true,
+			shopId: true,
+			shop: { select: { name: true, town: { select: { name: true } } } }
+		}
+	});
+
+	const bought = new Map<string, PlayerView['bought'][number]>();
+	for (const p of purchases) {
+		const entry = bought.get(p.shopId) ?? {
+			shop: renderText(p.shop.name, families),
+			town: p.shop.town.name,
+			items: []
+		};
+		const item = entry.items.find((i) => i.name === p.itemName);
+		if (item) item.count += p.qty;
+		else entry.items.push({ name: p.itemName, count: p.qty });
+		bought.set(p.shopId, entry);
+	}
+
+	return {
+		hereId: party.currentTownId,
+		heard: heard.map(({ rumour }) => ({
+			text: renderText(rumour.text, families),
+			keeper: rumour.keeper.firstName,
+			shop: renderText(rumour.keeper.shop.name, families),
+			town: rumour.keeper.shop.town.name,
+			townId: rumour.keeper.shop.town.id
+		})),
+		orders: orders.map((o) => ({
+			item: o.itemName,
+			price: price(
+				o.priceCp,
+				priceFactor(
+					o.keeper.parties[0]?.standing ?? null,
+					o.keeper.bargaining,
+					party.campaign.standingPrices
+				)
+			),
+			wait: o.wait,
+			at: o.placedAt.toISOString().slice(0, 10),
+			shop: renderText(o.shop.name, families),
+			town: o.shop.town.name
+		})),
+		bought: [...bought.values()]
+	};
+}
+
+/** Everything the party with this player link knows. */
+export async function playerView(db: Db, token: string): Promise<PlayerView> {
+	const party = await partyByToken(db, token);
+	const families = await campaignFamilies(db, party.campaignId);
+	const known = await knownTownIds(db, party);
 	return {
 		campaign: party.campaign.name,
 		party: party.name,
 		topic: campaignTopic(party.campaignId),
-		hereId: party.currentTownId,
-		towns: towns.map((t) => playerTown(t, families, standingPrices)),
-		heard: heardRumours(towns).map((h) => ({
-			text: h.rumour.text,
-			keeper: h.keeper,
-			shop: h.shop,
-			town: h.town,
-			townId: h.townId
-		})),
-		orders: pendingOrders(towns, standingPrices).map((o) => ({
-			item: o.name,
-			price: price(o.price),
-			wait: o.wait,
-			at: o.at,
-			shop: o.shop,
-			town: o.town
-		})),
-		bought: Object.entries(await partyPurchases(db, party.id)).flatMap(([key, items]) => {
-			const [townId] = key.split('|');
-			const town = towns.find((t) => t.id === townId);
-			const shop = shopName.get(key);
-			return town && shop ? [{ shop, town: town.name, items }] : [];
-		})
+		towns: await playerTowns(db, party, families, [...known]),
+		...(await playerLists(db, party, families))
 	};
+}
+
+/**
+ * One town again after a change there, with the lists. A town the party
+ * doesn't know comes back as `{ town: null }` after one small query.
+ */
+export async function playerUpdate(db: Db, token: string, townId: string): Promise<PlayerUpdate> {
+	const party = await partyByToken(db, token);
+	const known = await knownTownIds(db, party);
+	if (!known.has(townId)) return { town: null };
+	const families = await campaignFamilies(db, party.campaignId);
+	const [town] = await playerTowns(db, party, families, [townId]);
+	if (!town) return { town: null };
+	return { town, ...(await playerLists(db, party, families)) };
+}
+
+/**
+ * Remembers answers for a short while, keyed by the change that prompted
+ * them: when a change pings five players at once, the first one's request
+ * reads the database and the rest share its answer.
+ */
+const recent = new Map<string, { at: number; answer: Promise<unknown> }>();
+const KEEP_MS = 30_000;
+
+export function shared<T>(key: string, work: () => Promise<T>): Promise<T> {
+	const now = Date.now();
+	const hit = recent.get(key);
+	if (hit && now - hit.at < KEEP_MS) return hit.answer as Promise<T>;
+	if (recent.size > 500) {
+		for (const [k, v] of recent) if (now - v.at >= KEEP_MS) recent.delete(k);
+	}
+	const answer = work();
+	recent.set(key, { at: now, answer });
+	// A failure isn't kept: the next request tries again.
+	answer.catch(() => recent.delete(key));
+	return answer;
 }

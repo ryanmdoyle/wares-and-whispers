@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createCampaign, listParties } from './campaigns.ts';
 import type { Db } from './db.ts';
-import { closePlayerLink, newPlayerLink, playerView } from './player.ts';
+import { closePlayerLink, newPlayerLink, playerUpdate, playerView, shared } from './player.ts';
 import { dropUser, TEST_DATABASE_URL, testDb, testUser } from './testing.ts';
 import { applyTownOp, getTownPage, saveSeedTown } from './towns.ts';
 
@@ -80,5 +80,55 @@ describe.skipIf(!TEST_DATABASE_URL)('player links', () => {
 		await closePlayerLink(db, campaign.id, party.id);
 		await expect(playerView(db, second)).rejects.toMatchObject({ status: 404 });
 		await expect(playerView(db, '')).rejects.toMatchObject({ status: 404 });
+	});
+	it('refreshes one town, and says nothing about towns the party doesn’t know', async () => {
+		const campaign = await createCampaign(db, dm, 'One town');
+		const [party] = await listParties(db, campaign.id);
+		const known = await saveSeedTown(db, campaign, { seed: 'update-1', tier: 'village' });
+		const unknown = await saveSeedTown(db, campaign, { seed: 'update-2', tier: 'village' });
+		const { town } = await getTownPage(db, campaign, party.id, known);
+		const shop = town.shops[0];
+		await applyTownOp(db, campaign, party.id, known, {
+			op: 'visited',
+			shopId: shop.id,
+			value: true
+		});
+		const token = await newPlayerLink(db, campaign.id, party.id);
+
+		expect(await playerUpdate(db, token, unknown)).toEqual({ town: null });
+		const item = shop.stock.find((i) => i.qty > 1)!;
+		await applyTownOp(db, campaign, party.id, known, {
+			op: 'sell',
+			shopId: shop.id,
+			item: item.name,
+			delta: 1
+		});
+		const update = await playerUpdate(db, token, known);
+		const full = await playerView(db, token);
+		// The same as that town in a full refresh, with the same lists.
+		expect(update).toEqual({
+			town: full.towns.find((t) => t.id === known),
+			hereId: full.hereId,
+			heard: full.heard,
+			orders: full.orders,
+			bought: full.bought
+		});
+		expect(full.bought).toEqual([
+			{ shop: shop.name, town: town.name, items: [{ name: item.name, count: 1 }] }
+		]);
+		await expect(playerUpdate(db, 'nope', known)).rejects.toMatchObject({ status: 404 });
+	});
+
+	it('shares one answer between players reacting to the same change', async () => {
+		let reads = 0;
+		const work = async () => ++reads;
+		const answers = await Promise.all([1, 2, 3, 4, 5].map(() => shared('token|town|42', work)));
+		expect(answers).toEqual([1, 1, 1, 1, 1]);
+		expect(await shared('token|town|43', work)).toBe(2);
+		// A failed read isn't kept.
+		await expect(
+			shared('token|town|44', async () => Promise.reject(new Error('down')))
+		).rejects.toThrow();
+		expect(await shared('token|town|44', work)).toBe(3);
 	});
 });

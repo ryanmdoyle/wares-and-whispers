@@ -3,7 +3,15 @@ import { DEFAULT_FAMILIES } from '#lib/data/families.ts';
 import { renameShop } from '#lib/edit.ts';
 import { generateSettlement } from '#lib/generator.ts';
 import { renderSettlement, tokenFamilies } from '#lib/render.ts';
-import { sell, setNote, setOrder, setRelation, setRumourTold, setVisited } from '#lib/tracking.ts';
+import {
+	sell,
+	setNote,
+	setOrder,
+	setRelation,
+	setRumourTold,
+	setVisited,
+	townProgress
+} from '#lib/tracking.ts';
 import type { TownOp } from '#lib/townops.ts';
 import type { Settlement } from '#lib/types.ts';
 import {
@@ -473,5 +481,60 @@ describe.skipIf(!TEST_DATABASE_URL)('towns', () => {
 			{ id: townId, name: expect.any(String) }
 		]);
 		expect(await townsLackingMustHaves(db, campaign.id, [])).toEqual([]);
+	});
+	it('answers in-place edits exactly as a fresh load would', async () => {
+		const { campaign, party, townId } = await setup('Fresh');
+		const { town } = await getTownPage(db, campaign, party.id, townId);
+		const shop = town.shops[1];
+		const ops: TownOp[] = [
+			{
+				op: 'editRumour',
+				shopId: shop.id,
+				patch: { text: 'The Pennywhistles lie.', truth: 'false' }
+			},
+			{
+				op: 'addItem',
+				shopId: shop.id,
+				item: { name: 'Odd trinket', category: 'Other', price: 1.2345, qty: 2 }
+			},
+			{ op: 'removeItem', shopId: shop.id, name: shop.stock[0].name },
+			{ op: 'notes', notes: 'Fog every morning.' },
+			{ op: 'rename', shopId: shop.id, patch: { firstName: 'Odo' } }
+		];
+		for (const op of ops) {
+			const answer = await applyTownOp(db, campaign, party.id, townId, op);
+			expect(answer).toEqual(await getTownPage(db, campaign, party.id, townId));
+		}
+	});
+	it('counts each town’s progress in Postgres the same as the app does', async () => {
+		const { campaign, party, townId } = await setup('Counts');
+		const other = await saveSeedTown(db, campaign, {
+			...SEED,
+			seed: 'counts-2',
+			tier: 'large-city'
+		});
+		const { town } = await getTownPage(db, campaign, party.id, townId);
+		await applyTownOp(db, campaign, party.id, townId, {
+			op: 'told',
+			shopId: town.shops[0].id,
+			value: true
+		});
+		await applyTownOp(db, campaign, party.id, townId, {
+			op: 'visited',
+			shopId: town.shops[2].id,
+			value: true
+		});
+		await applyTownOp(db, campaign, party.id, townId, {
+			op: 'rerollShop',
+			shopId: town.shops[0].id
+		});
+		for (const summary of await listTowns(db, campaign.id, { id: party.id, currentTownId: null })) {
+			const page = await getTownPage(db, campaign, party.id, summary.id);
+			expect(summary.progress).toEqual(townProgress(page.town));
+			expect(summary.shopTypes).toEqual(page.town.shops.map((s) => s.type));
+		}
+		expect((await listTowns(db, campaign.id, { id: party.id, currentTownId: other }))[0].id).toBe(
+			other
+		);
 	});
 });
