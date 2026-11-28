@@ -82,18 +82,20 @@ such.
 
 ## Development
 
-> This branch is moving the app to Cloudflare Workers with Supabase (accounts) and Postgres.
-> [docs/PLAN.md](docs/PLAN.md) has the plan, the setup steps and how to run it locally. The
+> This branch is moving the app to Vercel (free Hobby plan) with Supabase for accounts, the
+> database and live updates. [docs/PLAN.md](docs/PLAN.md) has the plan, the setup steps and how
+> to run it locally; [docs/COSTS.md](docs/COSTS.md) has what it costs (nothing, so far). The
 > deploy notes below are for the current static site on `main`.
 
 ```sh
 npm install
-npm run dev        # start the dev server (Cloudflare Workers runtime)
-npm test           # unit tests (Vitest)
-npm run test:db    # database tests (needs TEST_DATABASE_URL)
-npm run check      # type-check
-npm run build      # build the Worker
-npm run db:migrate # apply database migrations (needs DIRECT_URL)
+npm run dev              # start the dev server
+npm test                 # unit tests (Vitest)
+npm run test:db          # database tests (needs TEST_DATABASE_URL)
+npm run check            # type-check
+npm run build            # build for Vercel
+npm run build:cloudflare # or for Cloudflare Workers
+npm run db:migrate       # apply database migrations (needs DIRECT_URL)
 ```
 
 ## Deploying

@@ -100,15 +100,29 @@ export interface CampaignContext {
 export async function campaignContext(
 	db: DbOrTx,
 	campaign: Campaign,
-	{ version = CONTENT_VERSION, exceptTownId }: { version?: number; exceptTownId?: string } = {}
+	{
+		version = CONTENT_VERSION,
+		exceptTownId,
+		history = true
+	}: {
+		version?: number;
+		exceptTownId?: string;
+		/**
+		 * Read what the campaign's towns already use, for picking fresh names. Only
+		 * changes that make something new need it, and it grows with the campaign.
+		 */
+		history?: boolean;
+	} = {}
 ): Promise<CampaignContext> {
 	const families = await campaignFamilies(db, campaign.id, version);
 	const customRumours = await bankForGenerator(db, campaign.id);
 	const mustHaves = await listMustHaves(db, campaign.id);
-	const towns = await db.town.findMany({
-		where: { campaignId: campaign.id, ...(exceptTownId && { id: { not: exceptTownId } }) },
-		select: { contentKeys: true }
-	});
+	const towns = history
+		? await db.town.findMany({
+				where: { campaignId: campaign.id, ...(exceptTownId && { id: { not: exceptTownId } }) },
+				select: { contentKeys: true }
+			})
+		: [];
 	const used = towns.flatMap((t) => t.contentKeys);
 	// The DM's own rumours are always spread around rather than repeated.
 	const avoid = campaign.avoidRepeats
@@ -144,10 +158,12 @@ interface LoadedTown {
 	refs: Map<string, ShopRef>;
 }
 
-async function partyRecord(db: DbOrTx, partyId: string, row: TownWithShops): Promise<PartyView> {
-	const keeperIds = row.shops.flatMap((s) => s.keepers.map((k) => k.id));
-	const rumourIds = row.shops.flatMap((s) => s.keepers.flatMap((k) => k.rumours.map((r) => r.id)));
-	const keepers = await db.partyKeeper.findMany({
+/** One party's record for the keepers, rumours and orders in these towns, in three queries. */
+async function partyRecord(db: DbOrTx, partyId: string, rows: TownWithShops[]): Promise<PartyView> {
+	const keepers = rows.flatMap((row) => row.shops.flatMap((s) => s.keepers));
+	const keeperIds = keepers.map((k) => k.id);
+	const rumourIds = keepers.flatMap((k) => k.rumours.map((r) => r.id));
+	const met = await db.partyKeeper.findMany({
 		where: { partyId, keeperId: { in: keeperIds } }
 	});
 	const heard = await db.partyRumour.findMany({
@@ -157,7 +173,7 @@ async function partyRecord(db: DbOrTx, partyId: string, row: TownWithShops): Pro
 	const orders = await db.specialOrder.findMany({
 		where: { partyId, keeperId: { in: keeperIds } }
 	});
-	return { keepers, heard: heard.map((h) => h.rumourId), orders };
+	return { keepers: met, heard: heard.map((h) => h.rumourId), orders };
 }
 
 async function loadTown(
@@ -168,7 +184,7 @@ async function loadTown(
 ): Promise<LoadedTown> {
 	const row = await db.town.findFirst({ where: { id: townId, campaignId }, include: townInclude });
 	if (!row) error(404, 'No such town.');
-	const view = rowsToSettlement(row, await partyRecord(db, partyId, row));
+	const view = rowsToSettlement(row, await partyRecord(db, partyId, [row]));
 	const refs = new Map<string, ShopRef>();
 	row.shops.forEach((shop, i) => {
 		const keeper = shop.keepers[0];
@@ -344,19 +360,42 @@ export async function loadTownsForParty(
 	partyId: string,
 	families: Family[],
 	/** Only these towns (the player view's: the ones the party knows). */
-	townIds?: string[]
+	townIds?: string[],
+	/** "visited": stock only for shops the party has been to (all the player view shows). */
+	{ stock = 'all' }: { stock?: 'all' | 'visited' } = {}
 ): Promise<Settlement[]> {
-	const rows = await db.town.findMany({
+	const rows = (await db.town.findMany({
 		where: { campaignId, ...(townIds && { id: { in: townIds } }) },
 		orderBy: { createdAt: 'desc' },
-		include: townInclude
-	});
-	const out: Settlement[] = [];
-	for (const row of rows) {
-		const view = rowsToSettlement(row, await partyRecord(db, partyId, row));
-		out.push(renderSettlement(view, families));
-	}
-	return out;
+		include: stock === 'visited' ? visitedStockInclude(partyId) : townInclude
+	})) as TownWithShops[];
+	const record = await partyRecord(db, partyId, rows);
+	return rows.map((row) => renderSettlement(rowsToSettlement(row, record), families));
+}
+
+/** Like `townInclude`, but only the stock of shops whose current keeper the party has met. */
+function visitedStockInclude(partyId: string) {
+	return {
+		shops: {
+			orderBy: { position: 'asc' },
+			include: {
+				stock: {
+					where: {
+						shop: {
+							keepers: {
+								some: { replacedAt: null, parties: { some: { partyId, metAt: { not: null } } } }
+							}
+						}
+					},
+					orderBy: { position: 'asc' }
+				},
+				keepers: {
+					where: { replacedAt: null },
+					include: { rumours: { where: { replacedAt: null } } }
+				}
+			}
+		}
+	} satisfies Prisma.TownInclude;
 }
 
 export interface Placement {
@@ -704,6 +743,14 @@ export function parseOp(value: unknown): TownOp {
 	}
 }
 
+/** Changes that build new keepers, rumours or shops, so they need the campaign's history. */
+const MAKES_SOMETHING = new Set<TownOp['op']>([
+	'rerollShop',
+	'rerollRumour',
+	'detailAnother',
+	'addShop'
+]);
+
 /** The town after a change, and what the writer should know about it. */
 interface Change {
 	next: Settlement;
@@ -794,7 +841,10 @@ export async function applyTownOp(
 		// One change to a town at a time: a second one waits here, then sees the first's result.
 		await tx.$queryRaw`SELECT id FROM "Town" WHERE id = ${townId}::uuid FOR UPDATE`;
 		const loaded = await loadTown(tx, campaign.id, townId, partyId);
-		const context = await campaignContext(tx, campaign, { exceptTownId: townId });
+		const context = await campaignContext(tx, campaign, {
+			exceptTownId: townId,
+			history: MAKES_SOMETHING.has(op.op)
+		});
 		const result = change(op, loaded.view, context);
 		await persistTown(tx, loaded, result, {
 			partyId,

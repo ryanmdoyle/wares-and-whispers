@@ -43,7 +43,7 @@
 		// A slow check as well, in case live updates aren't available or drop.
 		let lastPoll = Date.now();
 		const timer = setInterval(() => {
-			const every = live ? 5 * 60_000 : 30_000;
+			const every = live ? 15 * 60_000 : 30_000;
 			if (document.visibilityState !== 'visible' || Date.now() - lastPoll < every) return;
 			lastPoll = Date.now();
 			refresher.ping();

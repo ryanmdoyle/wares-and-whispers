@@ -9,16 +9,16 @@ here touches the live site until the branch is merged at cutover.
 
 ## Decisions
 
-| Question     | Decision                                                                       |
-| ------------ | ------------------------------------------------------------------------------ |
-| Framework    | Keep SvelteKit + Svelte 5                                                      |
-| Auth         | Supabase Auth: email/password, plus Discord and Google                         |
-| Database     | Supabase Postgres, accessed only from the server with Prisma                   |
-| Hosting      | Cloudflare Workers (`adapter-cloudflare`), Postgres reached through Hyperdrive |
-| Live updates | Supabase Realtime **broadcast** (a "something changed" ping; no data in it)    |
-| Generator    | Stays public: anyone can build towns from seeds and links without an account   |
-| Players      | Start with a read-only link per party (no player accounts); accounts later     |
-| Parties      | A campaign (the world) can have several parties; it starts with one            |
+| Question     | Decision                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Framework    | Keep SvelteKit + Svelte 5                                                                                           |
+| Auth         | Supabase Auth: email/password, plus Discord and Google                                                              |
+| Database     | Supabase Postgres, accessed only from the server with Prisma                                                        |
+| Hosting      | Vercel Hobby (free). Cloudflare Workers Paid ($5) also works: `DEPLOY_TARGET=cloudflare`. Why: [COSTS.md](COSTS.md) |
+| Live updates | Supabase Realtime **broadcast** (a "something changed" ping; no data in it)                                         |
+| Generator    | Stays public: anyone can build towns from seeds and links without an account                                        |
+| Players      | Start with a read-only link per party (no player accounts); accounts later                                          |
+| Parties      | A campaign (the world) can have several parties; it starts with one                                                 |
 
 ## Architecture in one page
 
@@ -82,17 +82,18 @@ Legend: 🧑 needs you (accounts, keys, clicks in a dashboard) · 🤖 code on t
 
 ### Phase 3: Platform
 
-- [ ] 🧑 3.1 Supabase project. Collect: project URL, anon (publishable) key, service role
-      (secret) key, session pooler and direct connection strings.
+- [ ] 🧑 3.1 Supabase project. Collect: project URL, publishable (anon) key, and the
+      transaction pooler, session pooler and direct connection strings.
 - [ ] 🧑 3.2 Supabase Auth settings (details under "Setting up Supabase" below)
-- [ ] 🧑 3.3 Cloudflare: Hyperdrive and a Worker (details under "Setting up Cloudflare" below)
+- [ ] 🧑 3.3 Vercel project (details under "Setting up Vercel" below)
 - [ ] 🧑 3.4 Run the first migration from your machine: `npm run db:migrate` (with `DIRECT_URL`
       in `.env`)
-- [x] 🤖 3.5 `adapter-cloudflare`, `wrangler.jsonc` (Hyperdrive binding, `nodejs_compat`),
-      Prisma client opened per request, `/api/health` that runs a query. Checked in workerd
-      locally against Postgres through the Hyperdrive binding: concurrent requests work and no
-      connections are left open. The Worker is about 1.6 MB gzipped (Prisma's query engine is
-      most of it), under the 3 MB free-plan limit.
+- [x] 🤖 3.5 Hosting. Builds target Vercel by default (`adapter-vercel`, one region next to the
+      database, one Prisma client shared across requests); `DEPLOY_TARGET=cloudflare` targets
+      Workers (Hyperdrive, a client per request; checked in workerd locally). What differs
+      between hosts lives in `src/lib/server/platform/`, picked by the `#platform` import.
+      `/api/health` runs a query and lists applied migrations. Cloudflare's free plan is too
+      tight on CPU per request for this app; see [COSTS.md](COSTS.md).
 - [x] 🤖 3.6 Supabase auth in `hooks.server.ts` (`locals.supabase`, `locals.user` checked with
       `getClaims`), profile row created on first sign-in, `/login` (email and password, Discord,
       Google), `/auth/callback`, `/logout`, account menu in the header. Checked locally up to the
@@ -109,7 +110,7 @@ Postgres.
    OAuth2) and Google (Google Cloud console → OAuth client). Each provider's callback URL is
    `https://<project>.supabase.co/auth/v1/callback`.
 3. **Authentication → URL Configuration:** Site URL is the app's address. Redirect URLs:
-   `http://localhost:5173/**`, `https://*.workers.dev/**` (or the exact preview URL) and the final
+   `http://localhost:5173/**`, `https://*.vercel.app/**` (or the exact preview URL) and the final
    domain with `/**`.
 4. **Authentication → Emails → Confirm signup:** so confirmation links work even when opened in
    a different browser, change the link to
@@ -118,25 +119,42 @@ Postgres.
    Resend or Postmark before real people sign up.
 6. **Project Settings → Data API:** optional belt and braces. Every table already has RLS on
    with no policies, so the publishable key can't read anything.
+7. **Realtime → Settings:** leave public channels allowed (the default). Player pages listen on
+   a public channel per campaign; the messages carry no data.
 
-#### Setting up Cloudflare (3.3)
+#### Setting up Vercel (3.3)
+
+1. **Project:** vercel.com → Add New → Project → import this repo (the Hobby plan is free).
+   Framework: SvelteKit (detected). Build command `npm run build`. For now set the production
+   branch to `claude/app-architecture-schema-n851fx` (Settings → Git), or use its preview
+   deployments; switch to `main` at cutover.
+2. **Region:** the app runs in one region, `iad1` (Washington, D.C.) unless you set
+   `VERCEL_REGION`. Pick the Vercel region nearest your Supabase project's region.
+3. **Environment variables:** `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and
+   `DATABASE_URL` = Supabase's **transaction pooler** string (port 6543).
+4. **Keep-alive:** `vercel.json` already schedules a daily visit to `/api/health`, which keeps
+   the free Supabase project from pausing after a week without use. Nothing to set up.
+5. **Your own address (optional):** Settings → Domains → add e.g. `wares.yourdomain.com`, then
+   in Cloudflare DNS add the CNAME record Vercel shows, set to "DNS only" (grey cloud).
+6. Open `/api/health` on the deployment. It should list the `init` migration.
+
+#### Or Cloudflare Workers ($5/month Workers Paid plan)
 
 1. **Hyperdrive:** `npx wrangler hyperdrive create wares-and-whispers --connection-string="<session pooler string>"`
    and put the id it prints in `wrangler.jsonc`.
 2. **Worker:** Workers & Pages → Create → Import a repository → this repo. Build command
-   `npm run build`, deploy command `npx wrangler deploy`. Set the production branch to
-   `claude/app-architecture-schema-n851fx` for now so it becomes the preview of the new app;
-   switch it to `main` at cutover.
-3. **Variables:** set `PUBLIC_SUPABASE_URL` and `PUBLIC_SUPABASE_PUBLISHABLE_KEY` (both public)
-   in `wrangler.jsonc` or the dashboard.
-4. Open `/api/health` on the deployed Worker. It should list the `init` migration.
+   `npm run build:cloudflare`, deploy command `npx wrangler deploy`.
+3. **Variables:** `PUBLIC_SUPABASE_URL` and `PUBLIC_SUPABASE_PUBLISHABLE_KEY` in
+   `wrangler.jsonc` or the dashboard.
+4. **Keep-alive:** add a Cron Trigger, or any free scheduled ping of `/api/health` every few days.
 
 #### Running it locally
 
 1. Copy `.env.example` to `.env` and fill it in. A local Postgres (or the Supabase CLI's) works
-   for `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` and `DIRECT_URL`.
+   for `DATABASE_URL` and `DIRECT_URL`.
 2. `npm install`, `npm run db:migrate`, `npm run dev`, then open
-   `http://localhost:5173/api/health`.
+   `http://localhost:5173/api/health`. (`npm run dev:cloudflare` runs it in Cloudflare's runtime
+   instead.)
 3. Without Supabase, the sign-in page offers **Sign in as the test DM** (dev server only; it
    doesn't exist in production builds).
 4. `npm run test:db` runs the database tests against `TEST_DATABASE_URL` (a throwaway
@@ -179,17 +197,19 @@ Postgres.
 - [x] 🤖 6.3 `/play/[token]`: where the party is, towns they know, shops they've visited with
       stock at _their_ prices, rumours heard, orders, purchases, "Where can we buy…?". Refreshes
       itself every 30 seconds while open.
-- [ ] 🧑 6.4 Supabase Realtime: nothing to set up beyond the service role key from 3.1
-- [ ] 🤖 6.5 Every write pings `party:<id>` over Realtime broadcast so open player pages update
-      at once (replacing the 30-second refresh)
+- [ ] 🧑 6.4 Supabase Realtime: nothing to set up (step 7 of "Setting up Supabase")
+- [x] 🤖 6.5 Every change under a campaign sends an empty "changed" broadcast on its channel
+      after responding (`src/lib/server/realtime.ts`); open player pages refresh their own view,
+      at most once every two seconds, and show "live". Without Realtime they check every 30
+      seconds. Tested end to end against a stand-in Realtime server with the real supabase-js.
 
 **Milestone:** players follow along on their phones while you run the session.
 
 ### Known gaps and things to watch
 
-- **Workers CPU time.** Generating, restocking or importing a big town does real work (the
-  generator plus Prisma's query engine). Check the Worker's CPU time in its metrics after the
-  first deploy; if requests hit the free plan's limit, the Workers Paid plan raises it.
+- **Free-plan limits.** See [COSTS.md](COSTS.md). The first one a busy app would reach is
+  Supabase's 5 GB of database transfer a month, mostly player pages refreshing; it lists ways
+  to cut that before paying.
 - **Shop cards count every party's sales.** On a town's page, "left" and the card's bought list
   use the shop's shared sold count (since the last restock). The Party page and player view use
   each party's own purchases. Only matters with two or more parties.

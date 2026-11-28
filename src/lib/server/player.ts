@@ -101,7 +101,9 @@ export async function playerView(db: Db, token: string): Promise<PlayerView> {
 	const townIds = new Set(known.map((k) => k.townId));
 	if (party.currentTownId) townIds.add(party.currentTownId);
 	const families = await campaignFamilies(db, party.campaignId);
-	const towns = await loadTownsForParty(db, party.campaignId, party.id, families, [...townIds]);
+	const towns = await loadTownsForParty(db, party.campaignId, party.id, families, [...townIds], {
+		stock: 'visited'
+	});
 	const standingPrices = party.campaign.standingPrices;
 	const shopName = new Map(
 		towns.flatMap((t) => t.shops.map((s): [string, string] => [`${t.id}|${s.id}`, s.name]))
