@@ -1,0 +1,54 @@
+import type { Relation, RegionId, ShopType, StockItem, TierId } from '#lib/types.ts';
+
+/*
+ * What a party's player link shows: only what the players know. The server
+ * builds it (src/lib/server/player.ts); nothing the DM keeps to themselves
+ * (whether a rumour is true, quirks, bargaining, notes, shops the party
+ * hasn't been to, towns it hasn't heard of) is ever sent.
+ */
+
+export interface PlayerView {
+	campaign: string;
+	party: string;
+	/** The town the party is in now, if the DM has said. */
+	hereId: string | null;
+	towns: PlayerTown[];
+	/** Rumours the party has heard, newest towns first. Not whether they're true. */
+	heard: { text: string; keeper: string; shop: string; town: string; townId: string }[];
+	/** Special orders the party is waiting on. */
+	orders: { item: string; price: number; wait: string; at: string; shop: string; town: string }[];
+	/** Everything the party has bought, by shop. */
+	bought: { shop: string; town: string; items: { name: string; count: number }[] }[];
+}
+
+export interface PlayerTown {
+	id: string;
+	name: string;
+	tier: TierId;
+	region: RegionId;
+	population: number;
+	description?: string;
+	/** Shops the party has been to. */
+	shops: PlayerShop[];
+	/** How many of each kind of shop the town has, visited or not. */
+	shopTotals: Partial<Record<ShopType, number>>;
+}
+
+export interface PlayerShop {
+	id: string;
+	type: ShopType;
+	name: string;
+	keeper: string;
+	family: { name: string; emblem: string; color: string };
+	greeting: string;
+	/** How things stand with the keeper. */
+	standing: Relation;
+	/** What it sells, at the party's prices. */
+	stock: (Pick<StockItem, 'name' | 'category' | 'note' | 'rarity'> & {
+		price: number;
+		/** How many are left; -1 when it's sold by the serving. */
+		left: number;
+	})[];
+	/** What it can order in, at the party's prices. */
+	orderable: { name: string; price: number; wait: string }[];
+}

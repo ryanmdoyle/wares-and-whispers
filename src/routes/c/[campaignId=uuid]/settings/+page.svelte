@@ -31,6 +31,19 @@
 		return result.type === 'success' ? Number(result.data?.stocked ?? 0) : 0;
 	}
 
+	const origin = $derived(typeof location === 'undefined' ? '' : location.origin);
+	let copied = $state<string | null>(null);
+
+	async function copy(text: string, id: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			copied = id;
+			setTimeout(() => (copied = null), 1500);
+		} catch {
+			// Clipboard blocked: the link is right there to select.
+		}
+	}
+
 	/** For `use:enhance`: asks before submitting. */
 	const askFirst =
 		(question: string) =>
@@ -127,6 +140,37 @@
 						<button class="btn small danger" type="submit">Delete</button>
 					</form>
 				{/if}
+				<div class="player-link">
+					{#if party.playerToken}
+						{@const url = `${origin}/play/${party.playerToken}`}
+						<span class="muted">Player link:</span>
+						<a href={url} target="_blank" rel="noopener">{url}</a>
+						<button class="btn small" type="button" onclick={() => copy(url, party.id)}>
+							{copied === party.id ? 'Copied!' : 'Copy'}
+						</button>
+						<form
+							method="POST"
+							action="?/newPlayerLink"
+							use:enhance={askFirst('Make a new link? The old one stops working.')}
+						>
+							<input type="hidden" name="partyId" value={party.id} />
+							<button class="btn small" type="submit">New link</button>
+						</form>
+						<form method="POST" action="?/closePlayerLink" use:enhance>
+							<input type="hidden" name="partyId" value={party.id} />
+							<button class="btn small" type="submit">Turn off</button>
+						</form>
+					{:else}
+						<form method="POST" action="?/newPlayerLink" use:enhance>
+							<input type="hidden" name="partyId" value={party.id} />
+							<button class="btn small" type="submit">Make a player link</button>
+						</form>
+						<span class="muted">
+							Players open it on their phones, no account needed, and see only what their party
+							knows.
+						</span>
+					{/if}
+				</div>
 			</li>
 		{/each}
 	</ul>
@@ -233,6 +277,19 @@
 	.rename input,
 	.add-party input {
 		width: min(100%, 18rem);
+	}
+	.player-link {
+		flex-basis: 100%;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem 0.6rem;
+		font-size: 0.9rem;
+		padding-bottom: 0.5rem;
+		border-bottom: 1px dashed var(--line);
+	}
+	.player-link a {
+		overflow-wrap: anywhere;
 	}
 	.badge {
 		font-size: 0.75rem;

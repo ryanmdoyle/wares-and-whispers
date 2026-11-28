@@ -342,10 +342,12 @@ export async function loadTownsForParty(
 	db: DbOrTx,
 	campaignId: string,
 	partyId: string,
-	families: Family[]
+	families: Family[],
+	/** Only these towns (the player view's: the ones the party knows). */
+	townIds?: string[]
 ): Promise<Settlement[]> {
 	const rows = await db.town.findMany({
-		where: { campaignId },
+		where: { campaignId, ...(townIds && { id: { in: townIds } }) },
 		orderBy: { createdAt: 'desc' },
 		include: townInclude
 	});

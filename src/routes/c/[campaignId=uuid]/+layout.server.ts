@@ -21,7 +21,13 @@ export const load: LayoutServerLoad = async (event) => {
 			rumourMode: campaign.rumourMode,
 			standingPrices: campaign.standingPrices
 		},
-		parties: parties.map((p) => ({ id: p.id, name: p.name, currentTownId: p.currentTownId })),
+		parties: parties.map((p) => ({
+			id: p.id,
+			name: p.name,
+			currentTownId: p.currentTownId,
+			/** Its player link's token, if it has one (DMs only see this). */
+			playerToken: p.playerToken
+		})),
 		party: { id: party.id, name: party.name, currentTownId: party.currentTownId },
 		families: shownFamilies(stored),
 		customFamilies: await customFamilyRoles(db, campaign.id),

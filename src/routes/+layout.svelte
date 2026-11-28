@@ -22,6 +22,9 @@
 		else delete root.dataset.theme;
 	});
 
+	/** Players on a party's link see the page and nothing else of the app. */
+	const playing = $derived(page.route.id?.startsWith('/play') ?? false);
+
 	/** Signed in, the pages are the current campaign's; signed out, this browser's. */
 	const campaignId = $derived(data.user ? data.campaignId : null);
 
@@ -90,70 +93,72 @@
 			<img src={asset('favicon.svg')} alt="" width="28" height="28" />
 			<span>Wares &amp; Whispers</span>
 		</a>
-		<nav aria-label="Main">
-			{#each links as link (link.href)}
-				<a href={link.href} aria-current={current(link.match) ? 'page' : undefined}>
-					{link.label}
-				</a>
-			{/each}
-		</nav>
-		<div class="tools">
-			<label class="campaign">
-				<span class="visually-hidden">Campaign</span>
-				{#if campaignId}
-					<select
-						value={campaignId}
-						onchange={(e) => switchCampaign(e.currentTarget.value)}
-						title="Towns, families and used content belong to the campaign"
-					>
-						{#each data.campaigns as c (c.id)}
-							<option value={c.id}>{c.name}</option>
-						{/each}
-					</select>
-				{:else}
-					<select
-						value={campaigns.active.id}
-						onchange={(e) => campaigns.select(e.currentTarget.value)}
-						title="Towns, families and used content belong to the campaign"
-					>
-						{#each campaigns.list as c (c.id)}
-							<option value={c.id}>{c.name}</option>
-						{/each}
-					</select>
+		{#if !playing}
+			<nav aria-label="Main">
+				{#each links as link (link.href)}
+					<a href={link.href} aria-current={current(link.match) ? 'page' : undefined}>
+						{link.label}
+					</a>
+				{/each}
+			</nav>
+			<div class="tools">
+				<label class="campaign">
+					<span class="visually-hidden">Campaign</span>
+					{#if campaignId}
+						<select
+							value={campaignId}
+							onchange={(e) => switchCampaign(e.currentTarget.value)}
+							title="Towns, families and used content belong to the campaign"
+						>
+							{#each data.campaigns as c (c.id)}
+								<option value={c.id}>{c.name}</option>
+							{/each}
+						</select>
+					{:else}
+						<select
+							value={campaigns.active.id}
+							onchange={(e) => campaigns.select(e.currentTarget.value)}
+							title="Towns, families and used content belong to the campaign"
+						>
+							{#each campaigns.list as c (c.id)}
+								<option value={c.id}>{c.name}</option>
+							{/each}
+						</select>
+					{/if}
+				</label>
+				<button
+					class="theme-toggle"
+					type="button"
+					onclick={() => theme.toggle()}
+					aria-label={theme.current === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+					title={theme.current === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+				>
+					{#if theme.current === 'dark'}
+						<!-- Sun: shown in dark mode, switches to light. -->
+						<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+							<circle cx="12" cy="12" r="4.5" fill="currentColor" />
+							<g stroke="currentColor" stroke-width="2" stroke-linecap="round">
+								<path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22" />
+								<path d="M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" />
+							</g>
+						</svg>
+					{:else}
+						<!-- Moon: shown in light mode, switches to dark. -->
+						<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+							<path fill="currentColor" d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />
+						</svg>
+					{/if}
+				</button>
+				{#if data.user}
+					<form class="account" method="POST" action={resolve('/logout')}>
+						<span class="who" title={data.user.email}>{data.user.email}</span>
+						<button class="btn small" type="submit">Sign out</button>
+					</form>
+				{:else if data.accounts}
+					<a class="btn small" href={resolve('/login')}>Sign in</a>
 				{/if}
-			</label>
-			<button
-				class="theme-toggle"
-				type="button"
-				onclick={() => theme.toggle()}
-				aria-label={theme.current === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-				title={theme.current === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-			>
-				{#if theme.current === 'dark'}
-					<!-- Sun: shown in dark mode, switches to light. -->
-					<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-						<circle cx="12" cy="12" r="4.5" fill="currentColor" />
-						<g stroke="currentColor" stroke-width="2" stroke-linecap="round">
-							<path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22" />
-							<path d="M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" />
-						</g>
-					</svg>
-				{:else}
-					<!-- Moon: shown in light mode, switches to dark. -->
-					<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-						<path fill="currentColor" d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />
-					</svg>
-				{/if}
-			</button>
-			{#if data.user}
-				<form class="account" method="POST" action={resolve('/logout')}>
-					<span class="who" title={data.user.email}>{data.user.email}</span>
-					<button class="btn small" type="submit">Sign out</button>
-				</form>
-			{:else if data.accounts}
-				<a class="btn small" href={resolve('/login')}>Sign in</a>
-			{/if}
-		</div>
+			</div>
+		{/if}
 	</div>
 </header>
 
