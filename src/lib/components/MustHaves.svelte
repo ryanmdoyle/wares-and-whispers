@@ -73,11 +73,7 @@
 	}
 
 	async function stockSaved() {
-		stockedCount = onStock
-			? await onStock()
-			: campaign
-				? towns.stockMustHaves(campaign.id)
-				: 0;
+		stockedCount = onStock ? await onStock() : campaign ? towns.stockMustHaves(campaign.id) : 0;
 	}
 </script>
 
