@@ -16,8 +16,12 @@ const base = (process.env.BASE_PATH ?? '') as '' | `/${string}`;
 function adapter() {
 	if (process.env.VITEST) return undefined;
 	if (process.env.DEPLOY_TARGET === 'cloudflare') return cloudflare();
-	// One region, next to the database: set it to match your Supabase project's.
-	return vercel({ regions: [process.env.VERCEL_REGION ?? 'iad1'] });
+	// One region, next to the database: each page makes several queries in a
+	// row, and a database across the country would add ~70 ms to every one.
+	// Portland, beside the Supabase project in us-west-2 (Oregon). If the
+	// database moves, set FUNCTION_REGION to the Vercel region beside it.
+	// (Not VERCEL_REGION: Vercel sets that one itself.)
+	return vercel({ regions: [process.env.FUNCTION_REGION ?? 'pdx1'] });
 }
 
 export default defineConfig({

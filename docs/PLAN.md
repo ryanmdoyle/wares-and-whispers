@@ -15,9 +15,9 @@ here touches the live site until the branch is merged at cutover.
   walkthroughs). Nothing is deployed yet.
 - **Supabase:** a free organization called "Wares & Whispers", separate from your other projects
   so this app gets its own allowances (5 GB of transfer a month and so on; they're per
-  organization), with a project called "Wares & Whispers". The settings recommended at creation:
-  region East US (North Virginia), next to Vercel's `iad1`; Data API off; GitHub not connected
-  (the schema is Prisma's migrations). Worth a glance to confirm the region.
+  organization), with a project called "Wares & Whispers" in us-west-2 (Oregon). The app's
+  functions run beside it in Vercel's Portland region (`pdx1`). Data API off and GitHub not
+  connected (the schema is Prisma's migrations) were the settings recommended at creation.
 - **Sign-in:** email and password only for now. Discord and Google stay off; the sign-in page only
   offers what `SIGN_IN_PROVIDERS` names, and unset means email only.
 - **Domain:** `waresandwhispers.com`, bought at Cloudflare's registrar, so its DNS is managed in
@@ -171,8 +171,9 @@ Postgres.
    Tracking; older dashboards have it under Settings → Git) and redeploy. Switch it to `main` at
    cutover. A fresh clone installs and builds with no settings at all (`npm ci` generates the
    Prisma client), so a failed build means something else.
-2. **Region:** the app runs in one region, `iad1` (Washington, D.C.) unless you set
-   `VERCEL_REGION`. Pick the Vercel region nearest your Supabase project's region.
+2. **Region:** nothing to set. The app runs in one region, Portland (`pdx1`), beside the
+   Supabase project in us-west-2 (`vite.config.ts`). If the database ever moves, set
+   `FUNCTION_REGION` to the Vercel region beside it.
 3. **Environment variables:** `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and
    `DATABASE_URL` = Supabase's **transaction pooler** string (port 6543), for Production and
    Preview. Redeploy after adding or changing them. Later, if you switch on Discord or Google:
