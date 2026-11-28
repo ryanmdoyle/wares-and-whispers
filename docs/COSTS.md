@@ -1,7 +1,7 @@
 # What Wares & Whispers costs to run
 
-**Short version: $0 a month for your own games, with room for roughly 90 groups playing
-weekly before anything costs money.** The first limit you'd reach is Supabase's free database
+**Short version: $0 a month for your own games (plus about $11 a year for the domain), with
+room for roughly 90 groups playing weekly before anything costs money.** The first limit you'd reach is Supabase's free database
 transfer (about 400 three-hour sessions a month). The next fixes at that point are in "If it
 gets close", or Supabase Pro at $25 a month.
 
@@ -11,22 +11,21 @@ them.
 
 ## The setup
 
-| Piece        | Service                                           | Plan  | Cost |
-| ------------ | ------------------------------------------------- | ----- | ---- |
-| App          | Vercel                                            | Hobby | $0   |
-| Database     | Supabase Postgres                                 | Free  | $0   |
-| Sign-in      | Supabase Auth (email; Discord/Google optional)    | Free  | $0   |
-| Live updates | Supabase Realtime                                 | Free  | $0   |
-| Email        | Resend (sign-up and reset emails)                 | Free  | $0   |
-| Address      | A subdomain of your own domain, or `*.vercel.app` | n/a   | $0   |
-| Code         | GitHub                                            | Free  | $0   |
+| Piece        | Service                                        | Plan  | Cost      |
+| ------------ | ---------------------------------------------- | ----- | --------- |
+| App          | Vercel                                         | Hobby | $0        |
+| Database     | Supabase Postgres                              | Free  | $0        |
+| Sign-in      | Supabase Auth (email; Discord/Google optional) | Free  | $0        |
+| Live updates | Supabase Realtime                              | Free  | $0        |
+| Email        | Resend (sign-up and reset emails)              | Free  | $0        |
+| Address      | `waresandwhispers.com` (Cloudflare Registrar)  | n/a   | ~$11/year |
+| Code         | GitHub                                         | Free  | $0        |
 
 SendGrid, if you use it for email instead of Resend, has had no free plan since 2025: a 60-day
 trial at 100 emails a day, then $19.95 a month.
 
-A new `.com` would be about $11 a year at Cloudflare's at-cost registrar. A subdomain of the
-domain you already have there (say `wares.yourdomain.com`, a DNS record pointing at Vercel)
-costs nothing.
+Cloudflare's registrar renews domains at cost, with no markup, so the domain stays about $11 a
+year.
 
 ## Why Vercel and not Cloudflare's free plan
 

@@ -20,20 +20,19 @@ here touches the live site until the branch is merged at cutover.
   (the schema is Prisma's migrations). Worth a glance to confirm the region.
 - **Sign-in:** email and password only for now. Discord and Google stay off; the sign-in page only
   offers what `SIGN_IN_PROVIDERS` names, and unset means email only.
+- **Domain:** `waresandwhispers.com`, bought at Cloudflare's registrar, so its DNS is managed in
+  Cloudflare.
+- **Email sender:** Resend, chosen over SendGrid because it stays free (3,000 emails a month,
+  100 a day; SendGrid has had no free plan since 2025).
 
 **Next**
 
-1. **A domain.** A new one (about $11 a year for a `.com` at Cloudflare's registrar) or a
-   subdomain of the domain you already have on Cloudflare (free). Email needs it: providers only
-   send from a domain you've verified.
-2. **An email sender: SendGrid.** Make an account, verify the domain (Settings → Sender
-   Authentication, which gives DNS records to add in Cloudflare), create an API key with Mail
-   Send access, and put it in Supabase (step 5 of "Setting up Supabase"). SendGrid has had no free
-   plan since 2025: 60 days at 100 emails a day, then $19.95 a month. Resend is the free
-   alternative (3,000 a month, 100 a day), with its settings in the same step. If class-kudos
-   already sends through one of them, reuse that account and domain.
-3. The rest of "Setting up Supabase" (steps 3, 4 and 7), then "Setting up Vercel", then the first
-   migration (3.4).
+1. **Resend:** sign up, then Domains → Add Domain → `waresandwhispers.com` (region North
+   Virginia). Add the DNS records it shows in Cloudflare, or let Resend add them by signing in to
+   Cloudflare, and wait for "Verified". Then API Keys → Create, with sending access for that
+   domain only, and put it in Supabase (step 5 of "Setting up Supabase").
+2. **Vercel:** "Setting up Vercel" below.
+3. The rest of "Setting up Supabase" (steps 3, 4 and 7), then the first migration (3.4).
 
 ## Decisions
 
@@ -140,20 +139,19 @@ Postgres.
    (`https://<project>.supabase.co/auth/v1/callback`), paste its client ID and secret into
    Supabase, then set `SIGN_IN_PROVIDERS` (e.g. `discord,google`) on the server so the sign-in
    page offers them. Leave "Allow users without an email" off.
-3. **Authentication → URL Configuration:** Site URL is the app's address. Redirect URLs:
-   `http://localhost:5173/**`, `https://*.vercel.app/**` (or the exact preview URL) and the final
-   domain with `/**`.
+3. **Authentication → URL Configuration:** Site URL `https://waresandwhispers.com`. Redirect
+   URLs: `https://waresandwhispers.com/**`, `http://localhost:5173/**`, and for Vercel's preview
+   deployments `https://*-<your-vercel-account>.vercel.app/**` (preview addresses end in your
+   account's name; a bare `*.vercel.app` would accept any Vercel site).
 4. **Authentication → Emails → Confirm signup:** so confirmation links work even when opened in
    a different browser, change the link to
    `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email`.
 5. **Authentication → Emails → SMTP Settings:** Supabase's built-in sender only delivers to your
    own team's addresses, a couple an hour, so anyone else's sign-up email never arrives until
-   this is set. Turn on custom SMTP with a sender like `no-reply@yourdomain.com`, named
-   "Wares & Whispers", and:
-   - **SendGrid:** host `smtp.sendgrid.net`, port `465`, username `apikey` (that word), password
-     the API key.
-   - **Resend:** host `smtp.resend.com`, port `465`, username `resend`, password the API key (or
-     let Resend's Supabase integration fill it in).
+   this is set. Turn on custom SMTP: sender `no-reply@waresandwhispers.com`, named "Wares &
+   Whispers", host `smtp.resend.com`, port `465`, username `resend`, password the Resend API key.
+   (Resend's Supabase integration can fill this in instead. For SendGrid it would be host
+   `smtp.sendgrid.net`, username `apikey`.)
 
    Then send yourself a sign-up to check it arrives, and raise **Authentication → Rate Limits →
    emails sent per hour** if it's too low.
@@ -167,18 +165,23 @@ Postgres.
 #### Setting up Vercel (3.3)
 
 1. **Project:** vercel.com → Add New → Project → import this repo (the Hobby plan is free).
-   Framework: SvelteKit (detected). Build command `npm run build`. For now set the production
-   branch to `claude/app-architecture-schema-n851fx` (Settings → Git), or use its preview
-   deployments; switch to `main` at cutover.
+   Framework: SvelteKit (detected). Build command `npm run build`. The first deploy builds
+   `main`, the old static site; ignore it. Then set the production branch to
+   `claude/app-architecture-schema-n851fx` (Settings → Environments → Production → Branch
+   Tracking; older dashboards have it under Settings → Git) and redeploy. Switch it to `main` at
+   cutover. A fresh clone installs and builds with no settings at all (`npm ci` generates the
+   Prisma client), so a failed build means something else.
 2. **Region:** the app runs in one region, `iad1` (Washington, D.C.) unless you set
    `VERCEL_REGION`. Pick the Vercel region nearest your Supabase project's region.
 3. **Environment variables:** `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and
-   `DATABASE_URL` = Supabase's **transaction pooler** string (port 6543). Later, if you switch
-   on Discord or Google: `SIGN_IN_PROVIDERS`.
+   `DATABASE_URL` = Supabase's **transaction pooler** string (port 6543), for Production and
+   Preview. Redeploy after adding or changing them. Later, if you switch on Discord or Google:
+   `SIGN_IN_PROVIDERS`.
 4. **Keep-alive:** `vercel.json` already schedules a daily visit to `/api/health`, which keeps
    the free Supabase project from pausing after a week without use. Nothing to set up.
-5. **Your own address (optional):** Settings → Domains → add e.g. `wares.yourdomain.com`, then
-   in Cloudflare DNS add the CNAME record Vercel shows, set to "DNS only" (grey cloud).
+5. **Address:** Settings → Domains → add `waresandwhispers.com` and `www.waresandwhispers.com`
+   (redirecting to the first). In Cloudflare DNS add the records Vercel shows, set to "DNS only"
+   (grey cloud) so Vercel handles HTTPS.
 6. Open `/api/health` on the deployment. It should list the `init` migration.
 
 #### Or Cloudflare Workers ($5/month Workers Paid plan)
