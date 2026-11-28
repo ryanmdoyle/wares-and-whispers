@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -19,6 +20,11 @@
 		parties, and remembers which town names, shopkeepers, quirks and rumors it has used, so new
 		towns don't repeat them until there's nothing fresh left.
 	</p>
+	{#if data.user}
+		<p class="muted account">
+			Signed in as {data.user.email} · <a href={resolve('/account/password')}>Change password</a>
+		</p>
+	{/if}
 </header>
 
 <form class="card create" method="POST" action="?/create">
@@ -110,6 +116,9 @@
 <style>
 	.head {
 		margin-bottom: 1rem;
+	}
+	.head .account {
+		font-size: 0.9rem;
 	}
 	.head p {
 		max-width: 68ch;

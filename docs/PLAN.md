@@ -145,9 +145,16 @@ Postgres.
    URLs: `https://waresandwhispers.com/**`, `http://localhost:5173/**`, and for Vercel's preview
    deployments `https://*-<your-vercel-account>.vercel.app/**` (preview addresses end in your
    account's name; a bare `*.vercel.app` would accept any Vercel site).
-4. **Authentication → Emails → Confirm signup:** so confirmation links work even when opened in
-   a different browser, change the link to
-   `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email`.
+4. **Authentication → Emails:** so email links work even when opened in a different browser
+   (a phone's mail app, say), change the link in two templates. Supabase's default links only
+   work in the browser that asked for the email.
+   - **Confirm signup:** `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email`
+   - **Reset password:**
+     `{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=recovery&next=/account/password`
+
+   "Forgot your password?" on the sign-in page sends the reset email; its link signs you in at
+   `/account/password` to choose a new one. Signed in, the Campaigns page links there too.
+
 5. **Authentication → Emails → SMTP Settings:** Supabase's built-in sender only delivers to your
    own team's addresses, a couple an hour, so anyone else's sign-up email never arrives until
    this is set. Turn on custom SMTP: sender `no-reply@waresandwhispers.com`, named "Wares &

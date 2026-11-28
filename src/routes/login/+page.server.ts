@@ -61,6 +61,28 @@ export const actions = {
 		return { email, sent: true };
 	},
 
+	/**
+	 * Forgot the password: Supabase emails a link that signs them in and lands
+	 * on /account/password to choose a new one. The answer is the same whether
+	 * or not the address has an account, so this can't be used to find out
+	 * who does.
+	 */
+	reset: async ({ request, locals, url }) => {
+		if (!locals.supabase) return fail(503, { message: NOT_CONFIGURED });
+		const email = String((await request.formData()).get('email') ?? '').trim();
+		if (!email) return fail(400, { email, message: 'Enter your email.' });
+
+		const back = new URL('/auth/callback', url.origin);
+		back.searchParams.set('next', '/account/password');
+		const { error } = await locals.supabase.auth.resetPasswordForEmail(email, {
+			redirectTo: back.href
+		});
+		// Rate limits and a sender that's not set up: worth saying, and Supabase
+		// doesn't report an unknown address as an error, so this gives nothing away.
+		if (error) return fail(error.status === 429 ? 429 : 400, { email, message: error.message });
+		return { email, resetSent: true };
+	},
+
 	oauth: async ({ request, locals, url }) => {
 		if (!locals.supabase) return fail(503, { message: NOT_CONFIGURED });
 		const provider = (await request.formData()).get('provider');
