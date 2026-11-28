@@ -137,52 +137,67 @@ Postgres.
    for `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` and `DIRECT_URL`.
 2. `npm install`, `npm run db:migrate`, `npm run dev`, then open
    `http://localhost:5173/api/health`.
+3. Without Supabase, the sign-in page offers **Sign in as the test DM** (dev server only; it
+   doesn't exist in production builds).
+4. `npm run test:db` runs the database tests against `TEST_DATABASE_URL` (a throwaway
+   database with the migrations applied).
 
 ### Phase 4: The DM's data on the server
 
-- [ ] 🤖 4.1 `src/lib/server/access.ts`: `requireUser`, `requireDm(campaignId)`,
-      `partyFromToken(token)`
-- [ ] 🤖 4.2 Campaign actions: create, rename, settings (avoid repeats, rumour mode, standing
-      prices), delete
-- [ ] 🤖 4.3 Family actions: update (text tokenized on save), reset. No more rename sweep.
-- [ ] 🤖 4.4 Rumour bank and must-haves actions
-- [ ] 🤖 4.5 Town actions: save from seed (server rebuilds it from the seed, size, region and
-      name), save a town from a book, reroll shop, another rumour, restock (shop or town), detail
-      one, add/remove shop, rename shop/keeper, edit stock, notes, apply must-haves
-- [ ] 🤖 4.6 Routes under `/c/[campaignId]/…` (towns, families, rumors, settings) and a campaigns
-      list. Pages load from the server instead of the localStorage stores.
-- [ ] 🤖 4.7 Generator page: unchanged when signed out; signed in, it builds with the campaign's
-      families and history and offers "Save to campaign".
-- [ ] 🤖 4.8 Import a backup file (the existing JSON export). Surnames are turned into
-      placeholders and each campaign gets one party holding its tracking. (The new site is on a
-      different domain from GitHub Pages, so it can't read the old site's localStorage: the path
-      is Export on the old site, Import on the new one.)
-
-**Milestone:** everything except party tracking works from any device.
+- [x] 🤖 4.1 Access: `requireCampaign` (members only; anyone else gets a 404) and `dmAccess` for
+      every page and endpoint under `/c/[campaignId]`. Ids in URLs go through a uuid matcher.
+- [x] 🤖 4.2 Campaign actions: create (optionally copying families), rename, settings, delete
+      (owner only)
+- [x] 🤖 4.3 Family actions: save (text stored with placeholders) and reset. No rename sweep: a
+      renamed family shows its new name in every saved town.
+- [x] 🤖 4.4 Rumour bank and must-haves actions
+- [x] 🤖 4.5 Town actions as `TownOp`s (`src/lib/server/towns.ts`): each runs the same pure
+      function the browser-only app runs and writes only what changed. One change to a town at a
+      time (row lock).
+- [x] 🤖 4.6 Routes: `/c` (campaigns, import), `/c/[id]/towns`, `/c/[id]/towns/[townId]`,
+      `/c/[id]/towns/new`, `/c/[id]/families`, `/c/[id]/rumors`, `/c/[id]/party`,
+      `/c/[id]/settings`. The header switches to them when signed in.
+- [x] 🤖 4.7 Generate: signed in, previews are built on the server with the campaign's families
+      and history, "Save town" saves to the campaign, and changing an unsaved town saves it first.
+- [x] 🤖 4.8 Import a backup file (`src/lib/server/importer.ts`), tested with a backup made by
+      the browser-only app's Export.
 
 ### Phase 5: Parties and tracking
 
-- [ ] 🤖 5.1 Parties: create, rename, delete; a party picker that only appears with two or more
-- [ ] 🤖 5.2 Party actions: meet keeper (visit), standing, keeper note, rumour told, buy/undo,
-      order/collect/cancel, move party, reveal/hide town
-- [ ] 🤖 5.3 Rerolls keep any keeper a party has met and any rumour a party has heard
-- [ ] 🤖 5.4 Party page built from queries (keepers met, standing by family, rumours heard,
-      orders waiting, purchases, "Where can we buy…?")
-
-**Milestone:** everything the current app does, saved online, with more than one party.
+- [x] 🤖 5.1 Parties: create, rename, delete, and pick the one pages show (Campaign → Parties)
+- [x] 🤖 5.2 Party actions: visit, standing, keeper note, rumour told, buy/undo, order/collect/
+      cancel, party is here
+- [x] 🤖 5.3 Rerolls keep any keeper a party has met and any rumour a party has heard
+- [x] 🤖 5.4 Party page from the server; "bought" comes from the purchase ledger, so it's this
+      party's alone and survives restocks
 
 ### Phase 6: Player view
 
-- [ ] 🤖 6.1 Player link per party: create, replace (cuts off the old link), turn off
-- [ ] 🤖 6.2 `playerTown()` and friends in `src/lib/server/views.ts`. Tests that DM-only fields
-      never appear in what's sent.
-- [ ] 🤖 6.3 `/play/[token]`: where the party is, towns they know, shops they've visited with
-      stock and _their_ prices, rumours heard (no truth), orders, purchases, "Where can we buy…?"
+- [x] 🤖 6.1 Player link per party: make, replace (cuts off the old link), turn off
+- [x] 🤖 6.2 `src/lib/server/player.ts` builds what players see from scratch. A test checks
+      quirks, bargaining, notes, untold rumours, rumour truth and unvisited shops never appear.
+- [x] 🤖 6.3 `/play/[token]`: where the party is, towns they know, shops they've visited with
+      stock at _their_ prices, rumours heard, orders, purchases, "Where can we buy…?". Refreshes
+      itself every 30 seconds while open.
 - [ ] 🧑 6.4 Supabase Realtime: nothing to set up beyond the service role key from 3.1
-- [ ] 🤖 6.5 Every write pings `party:<id>` (and `campaign:<id>`) over Realtime broadcast; open
-      player pages fetch again
+- [ ] 🤖 6.5 Every write pings `party:<id>` over Realtime broadcast so open player pages update
+      at once (replacing the 30-second refresh)
 
 **Milestone:** players follow along on their phones while you run the session.
+
+### Known gaps and things to watch
+
+- **Workers CPU time.** Generating, restocking or importing a big town does real work (the
+  generator plus Prisma's query engine). Check the Worker's CPU time in its metrics after the
+  first deploy; if requests hit the free plan's limit, the Workers Paid plan raises it.
+- **Shop cards count every party's sales.** On a town's page, "left" and the card's bought list
+  use the shop's shared sold count (since the last restock). The Party page and player view use
+  each party's own purchases. Only matters with two or more parties.
+- **Signed-out pages are still the browser-only app** (localStorage), so you can compare while
+  testing. At cutover, decide whether signed-out people keep it or get just the generator.
+- **Pages render in the browser** (`ssr = false`), as before. A missing town still shows a 404
+  page; the status code is on the data request rather than the page itself.
+- **Order dates** are the UTC day the order was placed.
 
 ### Phase 7: Cutover
 

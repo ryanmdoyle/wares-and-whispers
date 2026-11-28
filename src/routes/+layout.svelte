@@ -151,8 +151,9 @@
 				</button>
 				{#if data.user}
 					<form class="account" method="POST" action={resolve('/logout')}>
-						<span class="who" title={data.user.email}>{data.user.email}</span>
-						<button class="btn small" type="submit">Sign out</button>
+						<button class="btn small" type="submit" title="Signed in as {data.user.email}">
+							Sign out
+						</button>
 					</form>
 				{:else if data.accounts}
 					<a class="btn small" href={resolve('/login')}>Sign in</a>
@@ -233,14 +234,6 @@
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
-	}
-	.who {
-		max-width: 12rem;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		color: var(--muted);
-		font-size: 0.88rem;
 	}
 	.campaign select {
 		max-width: 14rem;
