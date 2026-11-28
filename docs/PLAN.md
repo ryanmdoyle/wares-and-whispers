@@ -12,7 +12,10 @@ here touches the live site until the branch is merged at cutover.
 **Done**
 
 - The code for phases 1 to 6 is on this branch and tested (unit, database and browser
-  walkthroughs). Nothing is deployed yet.
+  walkthroughs).
+- **Vercel:** the project builds this branch as production and runs in Portland (`pdx1`). The
+  first migration is applied, and `/api/health` reports the database, the `init` migration and
+  sign-in as configured.
 - **Supabase:** a free organization called "Wares & Whispers", separate from your other projects
   so this app gets its own allowances (5 GB of transfer a month and so on; they're per
   organization), with a project called "Wares & Whispers" in us-west-2 (Oregon). The app's
@@ -27,12 +30,11 @@ here touches the live site until the branch is merged at cutover.
 
 **Next**
 
-1. **Resend:** sign up, then Domains → Add Domain → `waresandwhispers.com` (region North
-   Virginia). Add the DNS records it shows in Cloudflare, or let Resend add them by signing in to
-   Cloudflare, and wait for "Verified". Then API Keys → Create, with sending access for that
-   domain only, and put it in Supabase (step 5 of "Setting up Supabase").
-2. **Vercel:** "Setting up Vercel" below.
-3. The rest of "Setting up Supabase" (steps 3, 4 and 7), then the first migration (3.4).
+1. **Domain on Vercel:** step 5 of "Setting up Vercel".
+2. **Supabase sign-in settings:** steps 3 to 5 of "Setting up Supabase" (addresses, the confirm
+   email's link, and Resend as the sender, once its domain shows "Verified").
+3. **Try it:** sign up on the site, confirm from the email, save a town, open a player link on a
+   phone.
 
 ## Decisions
 
@@ -109,11 +111,11 @@ Legend: 🧑 needs you (accounts, keys, clicks in a dashboard) · 🤖 code on t
 
 ### Phase 3: Platform
 
-- [ ] 🧑 3.1 Supabase project. Collect: project URL, publishable (anon) key, and the
+- [x] 🧑 3.1 Supabase project. Collect: project URL, publishable (anon) key, and the
       transaction pooler, session pooler and direct connection strings.
 - [ ] 🧑 3.2 Supabase Auth settings (details under "Setting up Supabase" below)
-- [ ] 🧑 3.3 Vercel project (details under "Setting up Vercel" below)
-- [ ] 🧑 3.4 Run the first migration from your machine: `npm run db:migrate` (with `DIRECT_URL`
+- [x] 🧑 3.3 Vercel project (details under "Setting up Vercel" below)
+- [x] 🧑 3.4 Run the first migration from your machine: `npm run db:migrate` (with `DIRECT_URL`
       in `.env`)
 - [x] 🤖 3.5 Hosting. Builds target Vercel by default (`adapter-vercel`, one region next to the
       database, one Prisma client shared across requests); `DEPLOY_TARGET=cloudflare` targets
