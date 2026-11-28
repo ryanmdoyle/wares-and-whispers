@@ -80,7 +80,7 @@ function partyView(rows: PartyRows): PartyView {
 		})),
 		heard: rows.rumours.map((r) => r.rumourId),
 		orders: rows.orders.map((o) => ({
-			shopId: o.shopId,
+			keeperId: o.keeperId,
 			itemName: o.itemName,
 			placedAt: o.placedAt as Date,
 			collectedAt: (o.collectedAt as Date | null) ?? null

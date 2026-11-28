@@ -21,7 +21,7 @@
 		"db:generate": "prisma generate",
 		"db:migrate": "prisma migrate deploy",
 		"db:status": "prisma migrate status",
-		"test:db": "vitest --run src/lib/server/db.spec.ts"
+		"test:db": "vitest --run db.spec"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-cloudflare": "9.0.1",

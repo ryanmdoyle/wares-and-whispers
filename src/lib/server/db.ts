@@ -1,5 +1,5 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from './prisma/client.ts';
+import { PrismaClient, type Prisma } from './prisma/client.ts';
 
 export type Db = PrismaClient;
 
@@ -11,3 +11,9 @@ export type Db = PrismaClient;
 export function createDb(connectionString: string): Db {
 	return new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
 }
+
+/** The client inside `db.$transaction(async (tx) => …)`. */
+export type Tx = Prisma.TransactionClient;
+
+/** Either the client or a transaction: for helpers that don't open their own transaction. */
+export type DbOrTx = Db | Tx;

@@ -1,0 +1,1009 @@
+import { error } from '@sveltejs/kit';
+import { CUSTOM_RUMOUR_PREFIX, usedKeys } from '#lib/content/keys.ts';
+import { CONTENT_VERSION, normalizeVersion } from '#lib/content/versioned.ts';
+import { addStockItem, removeShop, removeStockItem, renameShop } from '#lib/edit.ts';
+import {
+	addBookShop,
+	detailAnotherShop,
+	familyForShop,
+	generateBookTown,
+	generateSettlement,
+	rerollRumour,
+	rerollShop,
+	restock,
+	stockMustHaves,
+	type CampaignInput
+} from '#lib/generator.ts';
+import { toCp } from '#lib/money.ts';
+import { renderSettlement, renderText, tokenFamilies, tokenizeText } from '#lib/render.ts';
+import {
+	editRumour,
+	partyPrices,
+	sell,
+	setNote,
+	setOrder,
+	setRelation,
+	setRumourTold,
+	setVisited,
+	townProgress,
+	type Kin
+} from '#lib/tracking.ts';
+import type { TownOp } from '#lib/townops.ts';
+import type {
+	Family,
+	RegionId,
+	Rumour as RumourView,
+	Settlement,
+	Shop as ShopView,
+	Shopkeeper,
+	StockItem,
+	TierId
+} from '#lib/types.ts';
+import { bankForGenerator, campaignFamilies, listMustHaves } from './campaigns.ts';
+import type { Db, DbOrTx, Tx } from './db.ts';
+import type { Campaign, Prisma } from './prisma/client.ts';
+import {
+	keeperRow,
+	offersJson,
+	rowsToSettlement,
+	rumourRow,
+	shopToRows,
+	stockRows,
+	townInclude,
+	townToRows,
+	TRUTH_TO_DB,
+	type PartyView,
+	type TownRows,
+	type TownWithShops
+} from './rows.ts';
+import {
+	REGION_IDS,
+	RELATIONS,
+	SHOP_TYPES,
+	TIER_IDS,
+	TRUTHS,
+	bool,
+	int,
+	num,
+	oneOf,
+	record,
+	text
+} from './validate.ts';
+
+/*
+ * Saved towns. Pages get a town as one party sees it, rendered with the
+ * campaign's family names (`TownPage`). Changes come in as `TownOp`s: the
+ * server loads the town, runs the same pure function the browser-only app
+ * ran, and writes only what changed (`persistTown`).
+ */
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const json = (value: unknown) => value as Prisma.InputJsonValue;
+
+// ── What the generator needs from a campaign ───────────────────────────────
+
+export interface CampaignContext {
+	/** For the generator: surnames as placeholders. */
+	input: CampaignInput;
+	/** The campaign's families, for filling names in. */
+	families: Family[];
+	/** Ids of the campaign's rumour bank, to link placed rumours to it. */
+	bankRumourIds: Set<string>;
+}
+
+/**
+ * Everything the generator needs from a campaign: its families, what its towns
+ * already use (leave out `exceptTownId` when rebuilding inside that town), its
+ * rumour bank and must-haves.
+ */
+export async function campaignContext(
+	db: DbOrTx,
+	campaign: Campaign,
+	{ version = CONTENT_VERSION, exceptTownId }: { version?: number; exceptTownId?: string } = {}
+): Promise<CampaignContext> {
+	const families = await campaignFamilies(db, campaign.id, version);
+	const customRumours = await bankForGenerator(db, campaign.id);
+	const mustHaves = await listMustHaves(db, campaign.id);
+	const towns = await db.town.findMany({
+		where: { campaignId: campaign.id, ...(exceptTownId && { id: { not: exceptTownId } }) },
+		select: { contentKeys: true }
+	});
+	const used = towns.flatMap((t) => t.contentKeys);
+	// The DM's own rumours are always spread around rather than repeated.
+	const avoid = campaign.avoidRepeats
+		? used
+		: used.filter((key) => key.startsWith(CUSTOM_RUMOUR_PREFIX));
+	return {
+		families,
+		bankRumourIds: new Set(customRumours.map((r) => r.id)),
+		input: {
+			families: tokenFamilies(families),
+			avoid,
+			customRumours,
+			rumourMode: campaign.rumourMode,
+			mustHaves
+		}
+	};
+}
+
+// ── Loading ────────────────────────────────────────────────────────────────
+
+/** Database ids behind one of the app's shops. */
+interface ShopRef {
+	shopId: string;
+	keeperId: string;
+	rumourId?: string;
+}
+
+interface LoadedTown {
+	row: TownWithShops;
+	/** As the party sees it, surnames as placeholders. */
+	view: Settlement;
+	/** By the app's shop id. */
+	refs: Map<string, ShopRef>;
+}
+
+async function partyRecord(db: DbOrTx, partyId: string, row: TownWithShops): Promise<PartyView> {
+	const keeperIds = row.shops.flatMap((s) => s.keepers.map((k) => k.id));
+	const rumourIds = row.shops.flatMap((s) => s.keepers.flatMap((k) => k.rumours.map((r) => r.id)));
+	const keepers = await db.partyKeeper.findMany({
+		where: { partyId, keeperId: { in: keeperIds } }
+	});
+	const heard = await db.partyRumour.findMany({
+		where: { partyId, rumourId: { in: rumourIds } },
+		select: { rumourId: true }
+	});
+	const orders = await db.specialOrder.findMany({
+		where: { partyId, keeperId: { in: keeperIds } }
+	});
+	return { keepers, heard: heard.map((h) => h.rumourId), orders };
+}
+
+async function loadTown(
+	db: DbOrTx,
+	campaignId: string,
+	townId: string,
+	partyId: string
+): Promise<LoadedTown> {
+	const row = await db.town.findFirst({ where: { id: townId, campaignId }, include: townInclude });
+	if (!row) error(404, 'No such town.');
+	const view = rowsToSettlement(row, await partyRecord(db, partyId, row));
+	const refs = new Map<string, ShopRef>();
+	row.shops.forEach((shop, i) => {
+		const keeper = shop.keepers[0];
+		refs.set(view.shops[i].id, {
+			shopId: shop.id,
+			keeperId: keeper.id,
+			rumourId: keeper.rumours[0]?.id
+		});
+	});
+	return { row, view, refs };
+}
+
+// ── What pages get ─────────────────────────────────────────────────────────
+
+export interface TownPage {
+	/** As the party sees it, names filled in. Its id is the database id once saved. */
+	town: Settlement;
+	/** Relatives of each shop's keeper the party has met, by shop id. */
+	kin: Record<string, Kin[]>;
+	/** Set once the town is saved in the campaign. */
+	savedId: string | null;
+}
+
+/**
+ * For each shop, other members of its family the party has met anywhere in
+ * the campaign (including keepers since replaced), same town first.
+ */
+async function kinFor(
+	db: DbOrTx,
+	partyId: string,
+	loaded: LoadedTown,
+	families: Family[]
+): Promise<Record<string, Kin[]>> {
+	const met = await db.partyKeeper.findMany({
+		where: { partyId, metAt: { not: null } },
+		select: {
+			standing: true,
+			keeper: {
+				select: {
+					id: true,
+					familyRole: true,
+					firstName: true,
+					shop: { select: { name: true, town: { select: { id: true, name: true } } } }
+				}
+			}
+		}
+	});
+	const kin: Record<string, Kin[]> = {};
+	for (const shop of loaded.view.shops) {
+		const family = familyForShop(shop.type);
+		const self = loaded.refs.get(shop.id)?.keeperId;
+		kin[shop.id] = met
+			.filter((m) => m.keeper.familyRole === family && m.keeper.id !== self)
+			.map((m) => ({
+				firstName: m.keeper.firstName,
+				town: m.keeper.shop.town.name,
+				townId: m.keeper.shop.town.id,
+				shop: renderText(m.keeper.shop.name, families),
+				relation: m.standing ?? 'neutral',
+				here: m.keeper.shop.town.id === loaded.row.id
+			}))
+			.sort((a, b) => Number(b.here) - Number(a.here));
+	}
+	return kin;
+}
+
+async function townPage(
+	db: DbOrTx,
+	partyId: string,
+	loaded: LoadedTown,
+	families: Family[]
+): Promise<TownPage> {
+	return {
+		town: renderSettlement(loaded.view, families),
+		kin: await kinFor(db, partyId, loaded, families),
+		savedId: loaded.row.id
+	};
+}
+
+/** A saved town as the party sees it. */
+export async function getTownPage(
+	db: Db,
+	campaign: Campaign,
+	partyId: string,
+	townId: string
+): Promise<TownPage> {
+	const families = await campaignFamilies(db, campaign.id);
+	const loaded = await loadTown(db, campaign.id, townId, partyId);
+	return townPage(db, partyId, loaded, families);
+}
+
+export interface TownSummary {
+	id: string;
+	name: string;
+	tier: TierId;
+	region: RegionId;
+	population: number;
+	fromBook: boolean;
+	createdAt: Date;
+	/** How much of it the party has seen. */
+	progress: ReturnType<typeof townProgress>;
+	/** The party is here now. */
+	here: boolean;
+}
+
+/** The campaign's towns, the party's current one first, then newest first. */
+export async function listTowns(
+	db: DbOrTx,
+	campaignId: string,
+	party: { id: string; currentTownId: string | null }
+): Promise<TownSummary[]> {
+	const towns = await db.town.findMany({
+		where: { campaignId },
+		orderBy: { createdAt: 'desc' },
+		select: {
+			id: true,
+			name: true,
+			tier: true,
+			region: true,
+			population: true,
+			origin: true,
+			createdAt: true,
+			shops: {
+				select: {
+					keepers: {
+						where: { replacedAt: null },
+						select: { id: true, rumours: { where: { replacedAt: null }, select: { id: true } } }
+					}
+				}
+			}
+		}
+	});
+	const met = new Set(
+		(
+			await db.partyKeeper.findMany({
+				where: { partyId: party.id, metAt: { not: null } },
+				select: { keeperId: true }
+			})
+		).map((k) => k.keeperId)
+	);
+	const heard = new Set(
+		(
+			await db.partyRumour.findMany({ where: { partyId: party.id }, select: { rumourId: true } })
+		).map((r) => r.rumourId)
+	);
+	return towns
+		.map((t) => {
+			const keepers = t.shops.flatMap((s) => s.keepers);
+			const rumours = keepers.flatMap((k) => k.rumours);
+			return {
+				id: t.id,
+				name: t.name,
+				tier: t.tier as TierId,
+				region: t.region as RegionId,
+				population: t.population,
+				fromBook: t.origin === 'book',
+				createdAt: t.createdAt,
+				progress: {
+					shops: t.shops.length,
+					visited: keepers.filter((k) => met.has(k.id)).length,
+					rumours: rumours.length,
+					told: rumours.filter((r) => heard.has(r.id)).length
+				},
+				here: t.id === party.currentTownId
+			};
+		})
+		.sort((a, b) => Number(b.here) - Number(a.here));
+}
+
+/**
+ * Every town in the campaign as the party sees it, names filled in: for the
+ * Party and Rumors pages, which reuse the browser-only app's pure functions.
+ */
+export async function loadTownsForParty(
+	db: DbOrTx,
+	campaignId: string,
+	partyId: string,
+	families: Family[]
+): Promise<Settlement[]> {
+	const rows = await db.town.findMany({
+		where: { campaignId },
+		orderBy: { createdAt: 'desc' },
+		include: townInclude
+	});
+	const out: Settlement[] = [];
+	for (const row of rows) {
+		const view = rowsToSettlement(row, await partyRecord(db, partyId, row));
+		out.push(renderSettlement(view, families));
+	}
+	return out;
+}
+
+/** Names of the campaign's towns, for linking rumours to towns already saved. */
+export async function townNames(db: DbOrTx, campaignId: string) {
+	return db.town.findMany({ where: { campaignId }, select: { id: true, name: true } });
+}
+
+// ── Building and saving ────────────────────────────────────────────────────
+
+export interface SeedParams {
+	seed: string;
+	tier?: TierId;
+	region?: RegionId;
+	/** A typed-in name. Blank lets the generator name it. */
+	name?: string;
+	/** Content version from a shared link. Defaults to the newest. */
+	version?: number;
+}
+
+/** Seed, size, region, name and version from a request, checked. */
+export function seedParams(value: Record<string, unknown>): SeedParams {
+	const seed = text(value.seed, 'seed', { max: 200, required: true });
+	const params: SeedParams = { seed };
+	if (value.tier) params.tier = oneOf(value.tier, TIER_IDS, 'size');
+	if (value.region && value.region !== 'random') {
+		params.region = oneOf(value.region, REGION_IDS, 'region');
+	}
+	const name = text(value.name, 'name', { max: 120 });
+	if (name) params.name = name;
+	if (value.version !== undefined && value.version !== null && value.version !== '') {
+		params.version = normalizeVersion(value.version);
+	}
+	return params;
+}
+
+function buildSeedTown(campaign: Campaign, context: CampaignContext, params: SeedParams) {
+	return generateSettlement({
+		...context.input,
+		seed: params.seed,
+		tier: params.tier,
+		region: params.region,
+		name: params.name,
+		contentVersion: params.version ?? CONTENT_VERSION,
+		campaignId: campaign.id
+	});
+}
+
+async function insertTown(tx: Tx, rows: TownRows) {
+	await tx.town.create({ data: rows.town });
+	await tx.shop.createMany({ data: rows.shops });
+	await tx.keeper.createMany({ data: rows.keepers });
+	await tx.rumour.createMany({ data: rows.rumours });
+	await tx.stockItem.createMany({ data: rows.stock });
+}
+
+/**
+ * The town a seed builds in this campaign: the saved copy if there is one,
+ * otherwise a fresh one (not saved; `savedId` is null).
+ */
+export async function previewSeedTown(
+	db: Db,
+	campaign: Campaign,
+	partyId: string,
+	params: SeedParams
+): Promise<TownPage> {
+	const context = await campaignContext(db, campaign, { version: params.version });
+	const town = buildSeedTown(campaign, context, params);
+	const saved = await db.town.findUnique({
+		where: { campaignId_lookupKey: { campaignId: campaign.id, lookupKey: town.id } },
+		select: { id: true }
+	});
+	if (saved) return getTownPage(db, campaign, partyId, saved.id);
+	return { town: renderSettlement(town, context.families), kin: {}, savedId: null };
+}
+
+/** Saves the town a seed builds (or finds it saved already). Returns its id. */
+export async function saveSeedTown(
+	db: Db,
+	campaign: Campaign,
+	params: SeedParams
+): Promise<string> {
+	return db.$transaction(async (tx) => {
+		const context = await campaignContext(tx, campaign, { version: params.version });
+		const town = buildSeedTown(campaign, context, params);
+		const saved = await tx.town.findUnique({
+			where: { campaignId_lookupKey: { campaignId: campaign.id, lookupKey: town.id } },
+			select: { id: true }
+		});
+		if (saved) return saved.id;
+		const rows = townToRows(town, {
+			campaignId: campaign.id,
+			bankRumourIds: context.bankRumourIds
+		});
+		await insertTown(tx, rows);
+		return rows.town.id;
+	});
+}
+
+/** A town from a published adventure, checked from a request. Returns its id. */
+export async function saveBookTown(db: Db, campaign: Campaign, value: unknown): Promise<string> {
+	const input = record(value, 'town');
+	const shops = (Array.isArray(input.shops) ? input.shops : []).slice(0, 200).map((s) => {
+		const shop = record(s, 'shop');
+		return {
+			type: oneOf(shop.type, SHOP_TYPES, 'shop type'),
+			name: text(shop.name, 'shop name', { max: 200 }) || undefined
+		};
+	});
+	const population =
+		input.population === undefined || input.population === null || input.population === ''
+			? undefined
+			: int(input.population, 'population', 1, 10_000_000);
+	return db.$transaction(async (tx) => {
+		const context = await campaignContext(tx, campaign);
+		const town = generateBookTown({
+			...context.input,
+			name: text(input.name, 'town name', { max: 120 }) || 'Unnamed town',
+			tier: oneOf(input.tier, TIER_IDS, 'size'),
+			region: oneOf(input.region, REGION_IDS, 'region'),
+			population,
+			description: text(input.description, 'description', { max: 5000 }) || undefined,
+			shops: shops.map((s) => ({
+				...s,
+				name: s.name && tokenizeText(s.name, context.families)
+			})),
+			campaignId: campaign.id
+		});
+		const rows = townToRows(town, {
+			campaignId: campaign.id,
+			bankRumourIds: context.bankRumourIds
+		});
+		await insertTown(tx, rows);
+		return rows.town.id;
+	});
+}
+
+export async function deleteTown(db: DbOrTx, campaignId: string, townId: string) {
+	const { count } = await db.town.deleteMany({ where: { id: townId, campaignId } });
+	if (!count) error(404, 'No such town.');
+}
+
+// ── Changes ────────────────────────────────────────────────────────────────
+
+/** A `TownOp` from a request, checked. */
+export function parseOp(value: unknown): TownOp {
+	const input = record(value, 'change');
+	const shopId = () => text(input.shopId, 'shop', { max: 64, required: true });
+	switch (input.op) {
+		case 'rerollShop':
+		case 'rerollRumour':
+		case 'removeShop':
+			return { op: input.op, shopId: shopId() };
+		case 'restock':
+			return input.shopId ? { op: 'restock', shopId: shopId() } : { op: 'restock' };
+		case 'stockMustHaves':
+			return { op: 'stockMustHaves' };
+		case 'detailAnother':
+			return { op: 'detailAnother', type: oneOf(input.type, SHOP_TYPES, 'shop type') };
+		case 'addShop':
+			return {
+				op: 'addShop',
+				type: oneOf(input.type, SHOP_TYPES, 'shop type'),
+				name: text(input.name, 'shop name', { max: 200 })
+			};
+		case 'rename': {
+			const patch = record(input.patch, 'name change');
+			return {
+				op: 'rename',
+				shopId: shopId(),
+				patch: {
+					shopName: text(patch.shopName, 'shop name', { max: 200 }),
+					firstName: text(patch.firstName, 'first name', { max: 100 }),
+					...(patch.surname !== undefined && {
+						surname: text(patch.surname, 'surname', { max: 100 })
+					})
+				}
+			};
+		}
+		case 'editRumour': {
+			const patch = record(input.patch, 'rumour change');
+			return {
+				op: 'editRumour',
+				shopId: shopId(),
+				patch: {
+					...(patch.text !== undefined && { text: text(patch.text, 'rumour', { max: 2000 }) }),
+					...(patch.truth !== undefined && { truth: oneOf(patch.truth, TRUTHS, 'truth') })
+				}
+			};
+		}
+		case 'addItem': {
+			const item = record(input.item, 'item');
+			const qty = int(item.qty, 'quantity', -1, 9999);
+			return {
+				op: 'addItem',
+				shopId: shopId(),
+				item: {
+					name: text(item.name, 'item name', { max: 200, required: true }),
+					category: text(item.category, 'category', { max: 100 }) || 'Other',
+					price: num(item.price, 'price'),
+					qty: qty === 0 ? 1 : qty,
+					...(item.note ? { note: text(item.note, 'note', { max: 500 }) } : {}),
+					...(item.rarity
+						? {
+								rarity: oneOf(
+									item.rarity,
+									['common', 'uncommon', 'rare', 'very rare'] as const,
+									'rarity'
+								)
+							}
+						: {})
+				}
+			};
+		}
+		case 'removeItem':
+			return {
+				op: 'removeItem',
+				shopId: shopId(),
+				name: text(input.name, 'item name', { max: 200, required: true })
+			};
+		case 'notes':
+			return { op: 'notes', notes: text(input.notes, 'notes', { max: 20_000 }) };
+		case 'visited':
+		case 'told':
+			return { op: input.op, shopId: shopId(), value: bool(input.value, 'value') };
+		case 'relation':
+			return { op: 'relation', shopId: shopId(), value: oneOf(input.value, RELATIONS, 'standing') };
+		case 'note':
+			return { op: 'note', shopId: shopId(), value: text(input.value, 'note', { max: 5000 }) };
+		case 'sell':
+			return {
+				op: 'sell',
+				shopId: shopId(),
+				item: text(input.item, 'item', { max: 200, required: true }),
+				delta: int(input.delta, 'amount', -99, 99)
+			};
+		case 'order':
+			return {
+				op: 'order',
+				shopId: shopId(),
+				name: text(input.name, 'item', { max: 200, required: true }),
+				action: oneOf(input.action, ['order', 'collect', 'cancel'] as const, 'order action')
+			};
+		default:
+			error(400, "That change isn't one the server knows.");
+	}
+}
+
+/** The town after a change, and what the writer should know about it. */
+interface Change {
+	next: Settlement;
+	/** This shop has a new keeper (and stock), not the same one renamed. */
+	newKeeper?: string;
+	/** This shop's keeper has a new rumour, not the same one reworded. */
+	newRumour?: string;
+	/** Shops that were restocked just now. */
+	restocked?: string[];
+}
+
+function change(op: TownOp, view: Settlement, context: CampaignContext): Change {
+	const { input, families } = context;
+	if ('shopId' in op && op.shopId && !view.shops.some((s) => s.id === op.shopId)) {
+		error(404, 'No such shop in this town.');
+	}
+	switch (op.op) {
+		case 'rerollShop':
+			return { next: rerollShop(view, op.shopId, input), newKeeper: op.shopId };
+		case 'rerollRumour':
+			return { next: rerollRumour(view, op.shopId, input), newRumour: op.shopId };
+		case 'restock':
+			return {
+				next: restock(view, input, op.shopId),
+				restocked: op.shopId ? [op.shopId] : view.shops.map((s) => s.id)
+			};
+		case 'stockMustHaves':
+			return { next: stockMustHaves(view, input.mustHaves) };
+		case 'detailAnother':
+			return { next: detailAnotherShop(view, op.type, input) };
+		case 'addShop':
+			if (!view.fromBook) error(400, 'Only towns from a book can have shops added.');
+			return {
+				next: addBookShop(view, op.type, input, op.name && tokenizeText(op.name, families))
+			};
+		case 'removeShop':
+			return { next: removeShop(view, op.shopId) };
+		case 'rename':
+			return {
+				next: renameShop(view, op.shopId, {
+					...op.patch,
+					shopName: op.patch.shopName && tokenizeText(op.patch.shopName, families)
+				})
+			};
+		case 'editRumour':
+			return {
+				next: editRumour(view, op.shopId, {
+					...op.patch,
+					...(op.patch.text && { text: tokenizeText(op.patch.text, families) })
+				})
+			};
+		case 'addItem':
+			return { next: addStockItem(view, op.shopId, op.item) };
+		case 'removeItem':
+			return { next: removeStockItem(view, op.shopId, op.name) };
+		case 'notes': {
+			const next = { ...view, notes: op.notes || undefined };
+			if (!next.notes) delete next.notes;
+			return { next };
+		}
+		case 'visited':
+			return { next: setVisited(view, op.shopId, op.value) };
+		case 'told':
+			return { next: setRumourTold(view, op.shopId, op.value) };
+		case 'relation':
+			return { next: setRelation(view, op.shopId, op.value) };
+		case 'note':
+			return { next: setNote(view, op.shopId, op.value) };
+		case 'sell':
+			return { next: sell(view, op.shopId, op.item, op.delta) };
+		case 'order':
+			return { next: setOrder(view, op.shopId, op.name, op.action) };
+	}
+}
+
+/**
+ * Applies a change to a saved town as `partyId` sees it, and returns the town
+ * afterwards. Runs in one transaction, so two changes at once can't mix.
+ */
+export async function applyTownOp(
+	db: Db,
+	campaign: Campaign,
+	partyId: string,
+	townId: string,
+	op: TownOp
+): Promise<TownPage> {
+	return db.$transaction(async (tx) => {
+		const loaded = await loadTown(tx, campaign.id, townId, partyId);
+		const context = await campaignContext(tx, campaign, { exceptTownId: townId });
+		const result = change(op, loaded.view, context);
+		await persistTown(tx, loaded, result, {
+			partyId,
+			context,
+			standingPrices: campaign.standingPrices
+		});
+		const after = await loadTown(tx, campaign.id, townId, partyId);
+		return townPage(tx, partyId, after, context.families);
+	});
+}
+
+/** Applies the campaign's must-haves to every saved town. Returns how many changed. */
+export async function stockMustHavesEverywhere(db: Db, campaign: Campaign): Promise<number> {
+	const towns = await db.town.findMany({
+		where: { campaignId: campaign.id },
+		select: { id: true }
+	});
+	const party = await db.party.findFirstOrThrow({ where: { campaignId: campaign.id } });
+	let changed = 0;
+	for (const { id } of towns) {
+		await db.$transaction(async (tx) => {
+			const loaded = await loadTown(tx, campaign.id, id, party.id);
+			const context = await campaignContext(tx, campaign, { exceptTownId: id });
+			const next = stockMustHaves(loaded.view, context.input.mustHaves);
+			if (next === loaded.view) return;
+			changed++;
+			await persistTown(
+				tx,
+				loaded,
+				{ next },
+				{
+					partyId: party.id,
+					context,
+					standingPrices: campaign.standingPrices
+				}
+			);
+		});
+	}
+	return changed;
+}
+
+// ── Writing what changed ───────────────────────────────────────────────────
+
+interface PersistOptions {
+	partyId: string;
+	context: CampaignContext;
+	standingPrices: boolean;
+}
+
+/** A shop's stock without what's been sold: what restocks and edits change. */
+const shelves = (stock: StockItem[]) => stock.map(({ sold: _sold, ...item }) => item);
+
+/**
+ * Writes the difference between the town as loaded and `change.next`. Shops
+ * are matched by their app id; the change says when a shop has a new keeper
+ * or rumour rather than the same one edited.
+ */
+async function persistTown(tx: Tx, loaded: LoadedTown, result: Change, opts: PersistOptions) {
+	const { row, view, refs } = loaded;
+	const { next } = result;
+	const now = new Date();
+	const ids = { campaignId: row.campaignId, bankRumourIds: opts.context.bankRumourIds };
+
+	const townData: Prisma.TownUpdateInput = {};
+	if (!sameJson(next.shopTotals, view.shopTotals)) townData.shopTotals = json(next.shopTotals);
+	if ((next.notes ?? null) !== (view.notes ?? null)) townData.dmNotes = next.notes ?? null;
+	const keys = usedKeys(next);
+	if (!sameJson([...keys].sort(), [...row.contentKeys].sort())) townData.contentKeys = keys;
+	if (Object.keys(townData).length) await tx.town.update({ where: { id: row.id }, data: townData });
+
+	const kept = new Set(next.shops.map((s) => s.id));
+	for (const shop of view.shops) {
+		if (!kept.has(shop.id)) await tx.shop.delete({ where: { id: refs.get(shop.id)!.shopId } });
+	}
+
+	const before = new Map(view.shops.map((s) => [s.id, s]));
+	for (const [position, shop] of next.shops.entries()) {
+		const old = before.get(shop.id);
+		if (!old) {
+			const rows = shopToRows(shop, position, row.id, ids);
+			await tx.shop.create({ data: rows.shop });
+			await tx.keeper.create({ data: rows.keeper });
+			if (rows.rumour) await tx.rumour.create({ data: rows.rumour });
+			await tx.stockItem.createMany({ data: rows.stock });
+			continue;
+		}
+		const ref = refs.get(shop.id)!;
+
+		const shopData: Prisma.ShopUpdateInput = {};
+		if (shop.name !== old.name) shopData.name = shop.name;
+		if (Boolean(shop.fixedName) !== Boolean(old.fixedName)) shopData.nameFixed = !!shop.fixedName;
+		if (position !== view.shops.indexOf(old)) shopData.position = position;
+		if (!sameJson(shop.specialOrders.map(offer), old.specialOrders.map(offer))) {
+			shopData.orderable = offersJson(shop);
+		}
+		if (result.restocked?.includes(shop.id)) shopData.restockedAt = now;
+		if (Object.keys(shopData).length) {
+			await tx.shop.update({ where: { id: ref.shopId }, data: shopData });
+		}
+
+		if (result.newKeeper === shop.id) {
+			// Someone new runs the shop. The old keeper stays on record if a party met them.
+			await retireKeeper(tx, ref.keeperId, now);
+			const keeper = keeperRow(shop.keeper, ref.shopId, ids);
+			await tx.keeper.create({ data: keeper });
+			if (shop.keeper.rumour) {
+				await tx.rumour.create({ data: rumourRow(shop.keeper.rumour, keeper.id, ids) });
+			}
+			await replaceStock(tx, ref.shopId, shop.stock);
+			continue;
+		}
+
+		await updateKeeper(tx, ref.keeperId, old.keeper, shop.keeper);
+		await updateRumour(tx, ref, old.keeper.rumour, shop.keeper.rumour, {
+			fresh: result.newRumour === shop.id,
+			now,
+			ids
+		});
+		const restocked = !sameJson(shelves(old.stock), shelves(shop.stock));
+		if (restocked) await replaceStock(tx, ref.shopId, shop.stock);
+		await writeParty(tx, ref, old, shop, { ...opts, restocked, now, townId: row.id });
+	}
+}
+
+const offer = (o: ShopView['specialOrders'][number]) => ({
+	name: o.name,
+	price: o.price,
+	wait: o.wait
+});
+
+/** A replaced keeper is kept only if a party met them or traded with them. */
+async function retireKeeper(tx: Tx, keeperId: string, now: Date) {
+	const known =
+		(await tx.partyKeeper.count({ where: { keeperId, metAt: { not: null } } })) +
+		(await tx.purchase.count({ where: { keeperId } })) +
+		(await tx.specialOrder.count({ where: { keeperId } }));
+	if (known) await tx.keeper.update({ where: { id: keeperId }, data: { replacedAt: now } });
+	else await tx.keeper.delete({ where: { id: keeperId } });
+}
+
+/** A replaced rumour is kept only if a party heard it. */
+async function retireRumour(tx: Tx, rumourId: string, now: Date) {
+	const heard = await tx.partyRumour.count({ where: { rumourId } });
+	if (heard) await tx.rumour.update({ where: { id: rumourId }, data: { replacedAt: now } });
+	else await tx.rumour.delete({ where: { id: rumourId } });
+}
+
+async function updateKeeper(tx: Tx, keeperId: string, old: Shopkeeper, keeper: Shopkeeper) {
+	const data: Prisma.KeeperUpdateInput = {};
+	if (keeper.firstName !== old.firstName) data.firstName = keeper.firstName;
+	if ((keeper.surname ?? null) !== (old.surname ?? null)) data.surname = keeper.surname ?? null;
+	if (keeper.age !== old.age) data.age = keeper.age;
+	if (keeper.greeting !== old.greeting) data.greeting = keeper.greeting;
+	if (!sameJson(keeper.quirks, old.quirks)) data.quirks = keeper.quirks;
+	if (!sameJson(keeper.quirkKeys ?? [], old.quirkKeys ?? []))
+		data.quirkKeys = keeper.quirkKeys ?? [];
+	if (!sameJson(keeper.bargaining, old.bargaining)) {
+		data.bargaining = keeper.bargaining.label;
+		data.bargainMod = keeper.bargaining.modifier;
+	}
+	if (Object.keys(data).length) await tx.keeper.update({ where: { id: keeperId }, data });
+}
+
+async function updateRumour(
+	tx: Tx,
+	ref: ShopRef,
+	old: RumourView | undefined,
+	rumour: RumourView | undefined,
+	opts: { fresh: boolean; now: Date; ids: { campaignId: string; bankRumourIds: Set<string> } }
+) {
+	if (opts.fresh || !rumour) {
+		if (ref.rumourId && (opts.fresh || old)) await retireRumour(tx, ref.rumourId, opts.now);
+		if (rumour) await tx.rumour.create({ data: rumourRow(rumour, ref.keeperId, opts.ids) });
+		return;
+	}
+	if (!old || !ref.rumourId) {
+		await tx.rumour.create({ data: rumourRow(rumour, ref.keeperId, opts.ids) });
+		return;
+	}
+	const data: Prisma.RumourUpdateInput = {};
+	if (rumour.text !== old.text) data.text = rumour.text;
+	if (rumour.truth !== old.truth) data.truth = TRUTH_TO_DB[rumour.truth];
+	if (Boolean(rumour.edited) !== Boolean(old.edited)) data.edited = Boolean(rumour.edited);
+	if (Object.keys(data).length) await tx.rumour.update({ where: { id: ref.rumourId }, data });
+}
+
+async function replaceStock(tx: Tx, shopId: string, stock: StockItem[]) {
+	await tx.stockItem.deleteMany({ where: { shopId } });
+	await tx.stockItem.createMany({ data: stockRows(stock, shopId) });
+}
+
+/** What the party did at one shop: met the keeper, standing, notes, rumours, purchases, orders. */
+async function writeParty(
+	tx: Tx,
+	ref: ShopRef,
+	old: ShopView,
+	shop: ShopView,
+	opts: PersistOptions & { restocked: boolean; now: Date; townId: string }
+) {
+	const { partyId, now } = opts;
+	const keeperId = ref.keeperId;
+
+	if (
+		Boolean(old.visited) !== Boolean(shop.visited) ||
+		old.keeper.relation !== shop.keeper.relation ||
+		(old.keeper.note ?? '') !== (shop.keeper.note ?? '')
+	) {
+		const where = { partyId_keeperId: { partyId, keeperId } };
+		const existing = await tx.partyKeeper.findUnique({ where });
+		const data = {
+			metAt: shop.visited ? (existing?.metAt ?? now) : null,
+			standing: shop.keeper.relation ?? null,
+			note: shop.keeper.note ?? null
+		};
+		await tx.partyKeeper.upsert({ where, create: { partyId, keeperId, ...data }, update: data });
+	}
+
+	const told = Boolean(shop.keeper.rumour?.told);
+	if (ref.rumourId && Boolean(old.keeper.rumour?.told) !== told) {
+		const where = { partyId_rumourId: { partyId, rumourId: ref.rumourId } };
+		if (told) await tx.partyRumour.upsert({ where, create: where.partyId_rumourId, update: {} });
+		else await tx.partyRumour.deleteMany({ where: { partyId, rumourId: ref.rumourId } });
+	}
+
+	// Purchases. A restock or stock edit resets what's sold; that's not the party un-buying.
+	if (!opts.restocked) {
+		const { factor } = partyPrices(shop, opts.standingPrices);
+		for (const item of shop.stock) {
+			const was = old.stock.find((i) => i.name === item.name)?.sold ?? 0;
+			const delta = (item.sold ?? 0) - was;
+			if (!delta) continue;
+			await tx.stockItem.updateMany({
+				where: { shopId: ref.shopId, name: item.name },
+				data: { sold: item.sold ?? 0 }
+			});
+			if (delta > 0) {
+				await tx.purchase.create({
+					data: {
+						partyId,
+						shopId: ref.shopId,
+						keeperId,
+						itemName: item.name,
+						qty: delta,
+						unitPriceCp: toCp(item.price * factor)
+					}
+				});
+			} else {
+				await unbuy(tx, partyId, ref.shopId, item.name, -delta);
+			}
+		}
+	}
+
+	for (const o of shop.specialOrders) {
+		const was = old.specialOrders.find((w) => w.name === o.name)?.order;
+		const now_ = o.order;
+		if (sameJson(was, now_)) continue;
+		const waiting = { partyId, keeperId, itemName: o.name, collectedAt: null };
+		if (now_ && !now_.collected && (!was || was.collected)) {
+			await tx.specialOrder.create({
+				data: {
+					partyId,
+					shopId: ref.shopId,
+					keeperId,
+					itemName: o.name,
+					priceCp: toCp(o.price),
+					wait: o.wait
+				}
+			});
+		} else if (now_?.collected && was && !was.collected) {
+			const order = await tx.specialOrder.findFirst({
+				where: waiting,
+				orderBy: { placedAt: 'desc' }
+			});
+			if (order) {
+				await tx.specialOrder.update({ where: { id: order.id }, data: { collectedAt: now } });
+			}
+		} else if (!now_ && was && !was.collected) {
+			const order = await tx.specialOrder.findFirst({
+				where: waiting,
+				orderBy: { placedAt: 'desc' }
+			});
+			if (order) await tx.specialOrder.delete({ where: { id: order.id } });
+		}
+	}
+
+	// Doing anything at a shop means the party knows the town.
+	if (shop.visited) {
+		await tx.partyTown.upsert({
+			where: { partyId_townId: { partyId, townId: opts.townId } },
+			create: { partyId, townId: opts.townId },
+			update: {}
+		});
+	}
+}
+
+/** The DM undid a sale: take it off the party's latest purchases of the item. */
+async function unbuy(tx: Tx, partyId: string, shopId: string, itemName: string, qty: number) {
+	const purchases = await tx.purchase.findMany({
+		where: { partyId, shopId, itemName },
+		orderBy: { createdAt: 'desc' }
+	});
+	let left = qty;
+	for (const p of purchases) {
+		if (left <= 0) break;
+		if (p.qty <= left) {
+			await tx.purchase.delete({ where: { id: p.id } });
+			left -= p.qty;
+		} else {
+			await tx.purchase.update({ where: { id: p.id }, data: { qty: p.qty - left } });
+			left = 0;
+		}
+	}
+}

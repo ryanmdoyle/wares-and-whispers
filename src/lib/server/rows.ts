@@ -37,8 +37,16 @@ import type { PartyKeeper, Prisma, SpecialOrder, StockSource, Truth } from './pr
  * The town's id is its database id; its seed hash is `lookupKey`.
  */
 
-const TRUTH_TO_DB: Record<TruthView, Truth> = { true: 'yes', 'partly true': 'partly', false: 'no' };
-const TRUTH_FROM_DB: Record<Truth, TruthView> = { yes: 'true', partly: 'partly true', no: 'false' };
+export const TRUTH_TO_DB: Record<TruthView, Truth> = {
+	true: 'yes',
+	'partly true': 'partly',
+	false: 'no'
+};
+export const TRUTH_FROM_DB: Record<Truth, TruthView> = {
+	yes: 'true',
+	partly: 'partly true',
+	no: 'false'
+};
 
 /** A shop's id in the app: its type and slot, unique in its town. */
 export function shopKey(type: string, slot: number): string {
@@ -89,10 +97,125 @@ export interface TownRowsOptions {
 	newId?: () => string;
 }
 
+/** What the helpers below need to make rows for a campaign. */
+type RowContext = Required<Pick<TownRowsOptions, 'campaignId' | 'newId'>> &
+	Pick<TownRowsOptions, 'bankRumourIds'>;
+
+function rowContext(opts: TownRowsOptions): RowContext {
+	return { ...opts, newId: opts.newId ?? (() => uuid7()) };
+}
+
 function stockSource(item: StockView): StockSource {
 	if (item.added) return 'added';
 	if (item.mustHave) return 'must_have';
 	return 'generated';
+}
+
+/** What a shop can order in, as stored on the shop. */
+export function offersJson(shop: ShopView): Prisma.InputJsonValue {
+	return json(
+		shop.specialOrders.map((o) => ({ name: o.name, priceCp: toCp(o.price), wait: o.wait }))
+	);
+}
+
+/** A keeper's row: the person, not what any party thinks of them. */
+export function keeperRow(
+	keeper: Shopkeeper,
+	shopId: string,
+	opts: TownRowsOptions
+): WithId<Prisma.KeeperCreateManyInput> {
+	const ctx = rowContext(opts);
+	return {
+		id: ctx.newId(),
+		campaignId: ctx.campaignId,
+		shopId,
+		familyRole: keeper.familyId,
+		firstName: keeper.firstName,
+		surname: keeper.surname ?? null,
+		age: keeper.age,
+		greeting: keeper.greeting,
+		quirks: keeper.quirks,
+		quirkKeys: keeper.quirkKeys ?? [],
+		bargaining: keeper.bargaining.label,
+		bargainMod: keeper.bargaining.modifier
+	};
+}
+
+export function rumourRow(
+	rumour: RumourView,
+	keeperId: string,
+	opts: TownRowsOptions
+): WithId<Prisma.RumourCreateManyInput> {
+	const ctx = rowContext(opts);
+	const bankId = rumour.key?.startsWith(CUSTOM_RUMOUR_PREFIX)
+		? rumour.key.slice(CUSTOM_RUMOUR_PREFIX.length)
+		: undefined;
+	return {
+		id: ctx.newId(),
+		campaignId: ctx.campaignId,
+		keeperId,
+		text: rumour.text,
+		truth: TRUTH_TO_DB[rumour.truth],
+		contentKey: rumour.key ?? null,
+		bankRumourId: bankId && ctx.bankRumourIds?.has(bankId) ? bankId : null,
+		...(rumour.places && { places: json(rumour.places) }),
+		edited: Boolean(rumour.edited)
+	};
+}
+
+export function stockRows(
+	stock: StockView[],
+	shopId: string,
+	newId: () => string = () => uuid7()
+): WithId<Prisma.StockItemCreateManyInput>[] {
+	return stock.map((item, position) => ({
+		id: newId(),
+		shopId,
+		position,
+		name: item.name,
+		category: item.category,
+		priceCp: toCp(item.price),
+		qty: item.qty < 0 ? null : item.qty,
+		sold: item.sold ?? 0,
+		note: item.note ?? null,
+		rarity: item.rarity ?? null,
+		source: stockSource(item)
+	}));
+}
+
+export interface ShopRows {
+	shop: WithId<Prisma.ShopCreateManyInput>;
+	keeper: WithId<Prisma.KeeperCreateManyInput>;
+	rumour?: WithId<Prisma.RumourCreateManyInput>;
+	stock: WithId<Prisma.StockItemCreateManyInput>[];
+}
+
+/** One shop as rows: the shop, its keeper and their rumour, and its stock. */
+export function shopToRows(
+	shop: ShopView,
+	position: number,
+	townId: string,
+	opts: TownRowsOptions
+): ShopRows {
+	const ctx = rowContext(opts);
+	const { slot } = parseShopKey(shop.id);
+	const shopId = ctx.newId();
+	const keeper = keeperRow(shop.keeper, shopId, ctx);
+	return {
+		shop: {
+			id: shopId,
+			townId,
+			type: shop.type,
+			slot,
+			position,
+			name: shop.name,
+			nameFixed: Boolean(shop.fixedName),
+			orderable: offersJson(shop)
+		},
+		keeper,
+		...(shop.keeper.rumour && { rumour: rumourRow(shop.keeper.rumour, keeper.id, ctx) }),
+		stock: stockRows(shop.stock, shopId, ctx.newId)
+	};
 }
 
 /**
@@ -102,13 +225,12 @@ function stockSource(item: StockView): StockSource {
  * that stays with the stock.
  */
 export function townToRows(town: Settlement, opts: TownRowsOptions): TownRows {
-	const newId = opts.newId ?? (() => uuid7());
-	const { campaignId } = opts;
-	const townId = newId();
+	const ctx = rowContext(opts);
+	const townId = ctx.newId();
 	const rows: TownRows = {
 		town: {
 			id: townId,
-			campaignId,
+			campaignId: ctx.campaignId,
 			lookupKey: town.id,
 			origin: town.fromBook ? 'book' : 'seed',
 			seed: town.seed,
@@ -129,73 +251,12 @@ export function townToRows(town: Settlement, opts: TownRowsOptions): TownRows {
 		rumours: [],
 		stock: []
 	};
-
 	town.shops.forEach((shop, position) => {
-		const { slot } = parseShopKey(shop.id);
-		const shopId = newId();
-		rows.shops.push({
-			id: shopId,
-			townId,
-			type: shop.type,
-			slot,
-			position,
-			name: shop.name,
-			nameFixed: Boolean(shop.fixedName),
-			orderable: json(
-				shop.specialOrders.map((o) => ({ name: o.name, priceCp: toCp(o.price), wait: o.wait }))
-			)
-		});
-
-		const keeper = shop.keeper;
-		const keeperId = newId();
-		rows.keepers.push({
-			id: keeperId,
-			campaignId,
-			shopId,
-			familyRole: keeper.familyId,
-			firstName: keeper.firstName,
-			surname: keeper.surname ?? null,
-			age: keeper.age,
-			greeting: keeper.greeting,
-			quirks: keeper.quirks,
-			quirkKeys: keeper.quirkKeys ?? [],
-			bargaining: keeper.bargaining.label,
-			bargainMod: keeper.bargaining.modifier
-		});
-
-		const rumour = keeper.rumour;
-		if (rumour) {
-			const bankId = rumour.key?.startsWith(CUSTOM_RUMOUR_PREFIX)
-				? rumour.key.slice(CUSTOM_RUMOUR_PREFIX.length)
-				: undefined;
-			rows.rumours.push({
-				id: newId(),
-				campaignId,
-				keeperId,
-				text: rumour.text,
-				truth: TRUTH_TO_DB[rumour.truth],
-				contentKey: rumour.key ?? null,
-				bankRumourId: bankId && opts.bankRumourIds?.has(bankId) ? bankId : null,
-				...(rumour.places && { places: json(rumour.places) }),
-				edited: Boolean(rumour.edited)
-			});
-		}
-
-		shop.stock.forEach((item, itemPosition) => {
-			rows.stock.push({
-				id: newId(),
-				shopId,
-				position: itemPosition,
-				name: item.name,
-				category: item.category,
-				priceCp: toCp(item.price),
-				qty: item.qty < 0 ? null : item.qty,
-				sold: item.sold ?? 0,
-				note: item.note ?? null,
-				rarity: item.rarity ?? null,
-				source: stockSource(item)
-			});
-		});
+		const shopRows = shopToRows(shop, position, townId, ctx);
+		rows.shops.push(shopRows.shop);
+		rows.keepers.push(shopRows.keeper);
+		if (shopRows.rumour) rows.rumours.push(shopRows.rumour);
+		rows.stock.push(...shopRows.stock);
 	});
 	return rows;
 }
@@ -320,7 +381,8 @@ export interface PartyView {
 	keepers: Pick<PartyKeeper, 'keeperId' | 'metAt' | 'standing' | 'note'>[];
 	/** Ids of the rumours they've heard. */
 	heard: string[];
-	orders: Pick<SpecialOrder, 'shopId' | 'itemName' | 'placedAt' | 'collectedAt'>[];
+	/** Their orders; a shop shows the ones placed with its current keeper. */
+	orders: Pick<SpecialOrder, 'keeperId' | 'itemName' | 'placedAt' | 'collectedAt'>[];
 }
 
 const NO_PARTY: PartyView = { keepers: [], heard: [], orders: [] };
@@ -351,9 +413,9 @@ function rumourView(row: KeeperRow['rumours'][number], told: boolean): RumourVie
 }
 
 /** The order to show for an item: the one waiting, else the latest collected. */
-function orderFor(orders: PartyView['orders'], shopId: string, name: string): OrderView['order'] {
+function orderFor(orders: PartyView['orders'], keeperId: string, name: string): OrderView['order'] {
 	const mine = orders
-		.filter((o) => o.shopId === shopId && o.itemName === name)
+		.filter((o) => o.keeperId === keeperId && o.itemName === name)
 		.sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime());
 	const order = mine.find((o) => !o.collectedAt) ?? mine[0];
 	if (!order) return undefined;
@@ -371,22 +433,22 @@ export function rowsToSettlement(town: TownWithShops, party: PartyView = NO_PART
 	const heard = new Set(party.heard);
 
 	const shops = town.shops.map((row): ShopView => {
-		const keeperRow = row.keepers[0];
-		if (!keeperRow) throw new Error(`Shop ${row.id} has no current keeper`);
-		const record = met.get(keeperRow.id);
-		const rumourRow = keeperRow.rumours[0];
+		const current = row.keepers[0];
+		if (!current) throw new Error(`Shop ${row.id} has no current keeper`);
+		const record = met.get(current.id);
+		const currentRumour = current.rumours[0];
 
 		const keeper: Shopkeeper = {
-			familyId: keeperRow.familyRole as FamilyRole,
-			firstName: keeperRow.firstName,
-			age: keeperRow.age,
-			quirks: keeperRow.quirks,
-			quirkKeys: keeperRow.quirkKeys,
-			greeting: keeperRow.greeting,
-			bargaining: { label: keeperRow.bargaining, modifier: keeperRow.bargainMod }
+			familyId: current.familyRole as FamilyRole,
+			firstName: current.firstName,
+			age: current.age,
+			quirks: current.quirks,
+			quirkKeys: current.quirkKeys,
+			greeting: current.greeting,
+			bargaining: { label: current.bargaining, modifier: current.bargainMod }
 		};
-		if (keeperRow.surname) keeper.surname = keeperRow.surname;
-		if (rumourRow) keeper.rumour = rumourView(rumourRow, heard.has(rumourRow.id));
+		if (current.surname) keeper.surname = current.surname;
+		if (currentRumour) keeper.rumour = rumourView(currentRumour, heard.has(currentRumour.id));
 		if (record?.standing) keeper.relation = record.standing;
 		if (record?.note) keeper.note = record.note;
 
@@ -399,7 +461,7 @@ export function rowsToSettlement(town: TownWithShops, party: PartyView = NO_PART
 			stock: row.stock.map(stockView),
 			specialOrders: offers.map((o) => {
 				const offer: OrderView = { name: o.name, price: fromCp(o.priceCp), wait: o.wait };
-				const order = orderFor(party.orders, row.id, o.name);
+				const order = orderFor(party.orders, current.id, o.name);
 				if (order) offer.order = order;
 				return offer;
 			})
