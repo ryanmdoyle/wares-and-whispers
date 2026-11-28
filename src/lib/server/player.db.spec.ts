@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createCampaign, listParties } from './campaigns.ts';
 import type { Db } from './db.ts';
-import { closePlayerLink, newPlayerLink, playerUpdate, playerView, shared } from './player.ts';
+import {
+	closePlayerLink,
+	LINK_HOURS,
+	newPlayerLink,
+	playerUpdate,
+	playerView,
+	reopenPlayerLink,
+	shared
+} from './player.ts';
 import { dropUser, TEST_DATABASE_URL, testDb, testUser } from './testing.ts';
 import { applyTownOp, getTownPage, saveSeedTown } from './towns.ts';
 
@@ -81,6 +89,37 @@ describe.skipIf(!TEST_DATABASE_URL)('player links', () => {
 		await expect(playerView(db, second)).rejects.toMatchObject({ status: 404 });
 		await expect(playerView(db, '')).rejects.toMatchObject({ status: 404 });
 	});
+	it('closes 12 hours after it’s opened, and reopens as the same link', async () => {
+		const campaign = await createCampaign(db, dm, 'Closing');
+		const [party] = await listParties(db, campaign.id);
+		const before = Date.now();
+		const token = await newPlayerLink(db, campaign.id, party.id);
+		const view = await playerView(db, token);
+		const closes = Date.parse(view.closesAt);
+		expect(closes - before).toBeGreaterThanOrEqual(LINK_HOURS * 3600_000 - 1000);
+		expect(closes - Date.now()).toBeLessThanOrEqual(LINK_HOURS * 3600_000);
+
+		// Its time runs out: closed (410, not "no such link"), for every kind of request.
+		await db.party.update({
+			where: { id: party.id },
+			data: { playerLinkExpiresAt: new Date(Date.now() - 1000) }
+		});
+		await expect(playerView(db, token)).rejects.toMatchObject({ status: 410 });
+		const town = await saveSeedTown(db, campaign, { seed: 'closing' });
+		await expect(playerUpdate(db, token, town)).rejects.toMatchObject({ status: 410 });
+
+		// Reopened: the same link works again, for another 12 hours.
+		expect(await reopenPlayerLink(db, campaign.id, party.id)).toBe(token);
+		expect(Date.parse((await playerView(db, token)).closesAt)).toBeGreaterThan(Date.now());
+
+		// Turned off, it's gone for good: reopening makes a new one.
+		await closePlayerLink(db, campaign.id, party.id);
+		await expect(playerView(db, token)).rejects.toMatchObject({ status: 404 });
+		const fresh = await reopenPlayerLink(db, campaign.id, party.id);
+		expect(fresh).not.toBe(token);
+		await playerView(db, fresh);
+	});
+
 	it('refreshes one town, and says nothing about towns the party doesn’t know', async () => {
 		const campaign = await createCampaign(db, dm, 'One town');
 		const [party] = await listParties(db, campaign.id);
@@ -108,6 +147,7 @@ describe.skipIf(!TEST_DATABASE_URL)('player links', () => {
 		// The same as that town in a full refresh, with the same lists.
 		expect(update).toEqual({
 			town: full.towns.find((t) => t.id === known),
+			closesAt: full.closesAt,
 			hereId: full.hereId,
 			heard: full.heard,
 			orders: full.orders,

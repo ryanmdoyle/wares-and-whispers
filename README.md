@@ -95,7 +95,7 @@ npm run test:db          # database tests (needs TEST_DATABASE_URL)
 npm run check            # type-check
 npm run build            # build for Vercel
 npm run build:cloudflare # or for Cloudflare Workers
-npm run db:migrate       # apply database migrations (needs DIRECT_URL)
+npm run db:migrate       # apply database migrations (needs DIRECT_URL; Vercel production builds do it themselves)
 ```
 
 ## Deploying

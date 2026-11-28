@@ -26,7 +26,9 @@ export const load: LayoutServerLoad = async (event) => {
 			name: p.name,
 			currentTownId: p.currentTownId,
 			/** Its player link's token, if it has one (DMs only see this). */
-			playerToken: p.playerToken
+			playerToken: p.playerToken,
+			/** When that link closes until it's reopened (ISO time). */
+			playerLinkClosesAt: p.playerLinkExpiresAt?.toISOString() ?? null
 		})),
 		party: { id: party.id, name: party.name, currentTownId: party.currentTownId },
 		families: shownFamilies(stored),

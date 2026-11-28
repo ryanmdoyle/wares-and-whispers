@@ -13,9 +13,11 @@ here touches the live site until the branch is merged at cutover.
 
 - The code for phases 1 to 6 is on this branch and tested (unit, database and browser
   walkthroughs).
-- **Vercel:** the project builds this branch as production and runs in Portland (`pdx1`). The
-  first migration is applied, and `/api/health` reports the database, the `init` migration and
-  sign-in as configured.
+- **Vercel:** the project builds this branch as production and runs in Portland (`pdx1`), at
+  `waresandwhispers.com`. Production builds apply new database migrations before going live
+  (`scripts/migrate-on-deploy.mjs`, needs `DIRECT_URL` in Vercel).
+- **Sign-in works,** including "Forgot your password?", and the player link works live on a
+  phone.
 - **Supabase:** a free organization called "Wares & Whispers", separate from your other projects
   so this app gets its own allowances (5 GB of transfer a month and so on; they're per
   organization), with a project called "Wares & Whispers" in us-west-2 (Oregon). The app's
@@ -30,11 +32,10 @@ here touches the live site until the branch is merged at cutover.
 
 **Next**
 
-1. **Domain on Vercel:** step 5 of "Setting up Vercel".
-2. **Supabase sign-in settings:** steps 3 to 5 of "Setting up Supabase" (addresses, the confirm
-   email's link, and Resend as the sender, once its domain shows "Verified").
-3. **Try it:** sign up on the site, confirm from the email, save a town, open a player link on a
-   phone.
+1. **`DIRECT_URL` in Vercel** (step 3 of "Setting up Vercel"), so production builds can apply
+   migrations. Until it's set, production builds stop before going live.
+2. **Supabase emails:** the two email templates and Resend as the sender (steps 4 and 5 of
+   "Setting up Supabase"), if they're not done yet.
 
 ## Decisions
 
@@ -185,8 +186,11 @@ Postgres.
    `FUNCTION_REGION` to the Vercel region beside it.
 3. **Environment variables:** `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and
    `DATABASE_URL` = Supabase's **transaction pooler** string (port 6543), for Production and
-   Preview. Redeploy after adding or changing them. Later, if you switch on Discord or Google:
-   `SIGN_IN_PROVIDERS`.
+   Preview. `DIRECT_URL` = the **session pooler** string (port 5432), for Production only:
+   production builds apply new migrations with it before going live, and stop (leaving the
+   previous deployment live) if it's missing or a migration fails. Preview builds don't migrate,
+   since they share the database. Redeploy after adding or changing variables. Later, if you
+   switch on Discord or Google: `SIGN_IN_PROVIDERS`.
 4. **Keep-alive:** `vercel.json` already schedules a daily visit to `/api/health`, which keeps
    the free Supabase project from pausing after a week without use. Nothing to set up.
 5. **Address:** Settings → Domains → add `waresandwhispers.com` and `www.waresandwhispers.com`
@@ -247,7 +251,10 @@ Postgres.
 
 ### Phase 6: Player view
 
-- [x] 🤖 6.1 Player link per party: make, replace (cuts off the old link), turn off
+- [x] 🤖 6.1 Player link per party: make, replace (cuts off the old link), turn off. A link is
+      open for 12 hours after it's made or reopened (Settings → "Reopen for 12 hours", same
+      link), so it can't be watched between sessions and pages left open stop listening; a
+      closed link answers 410 and open pages stop on their own when it closes.
 - [x] 🤖 6.2 `src/lib/server/player.ts` builds what players see from scratch. A test checks
       quirks, bargaining, notes, untold rumours, rumour truth and unvisited shops never appear.
 - [x] 🤖 6.3 `/play/[token]`: where the party is, towns they know, shops they've visited with

@@ -10,7 +10,7 @@ import {
 	updateCampaign
 } from '#lib/server/campaigns.ts';
 import { dmAccess } from '#lib/server/guard.ts';
-import { closePlayerLink, newPlayerLink } from '#lib/server/player.ts';
+import { closePlayerLink, newPlayerLink, reopenPlayerLink } from '#lib/server/player.ts';
 import { rememberParty } from '#lib/server/session.ts';
 import { stockMustHavesEverywhere, townsLackingMustHaves } from '#lib/server/towns.ts';
 import type { Actions, PageServerLoad } from './$types';
@@ -84,6 +84,12 @@ export const actions = {
 		const { campaign, db } = await dmAccess(event);
 		const { partyId } = await form(event.request);
 		await newPlayerLink(db, campaign.id, String(partyId));
+	},
+
+	reopenPlayerLink: async (event) => {
+		const { campaign, db } = await dmAccess(event);
+		const { partyId } = await form(event.request);
+		await reopenPlayerLink(db, campaign.id, String(partyId));
 	},
 
 	closePlayerLink: async (event) => {

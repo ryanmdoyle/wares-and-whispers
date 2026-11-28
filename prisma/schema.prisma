@@ -329,15 +329,18 @@ model StockItem {
 
 /// A group of adventurers in the campaign. Most campaigns have one.
 model Party {
-  id            String   @id @default(uuid(7)) @db.Uuid
-  campaignId    String   @db.Uuid
-  name          String
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  campaignId          String    @db.Uuid
+  name                String
   /// The town the party is in right now.
-  currentTownId String?  @db.Uuid
+  currentTownId       String?   @db.Uuid
   /// The read-only player link (/play/<token>). Null when it's turned off.
-  playerToken   String?  @unique
-  createdAt     DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+  playerToken         String?   @unique
+  /// When the player link stops working until the DM reopens it: 12 hours
+  /// after it's made or reopened, so it's open for a session, not forever.
+  playerLinkExpiresAt DateTime? @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
 
   campaign    Campaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   currentTown Town?          @relation("PartyLocation", fields: [currentTownId], references: [id], onDelete: SetNull)

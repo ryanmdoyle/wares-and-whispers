@@ -18,12 +18,29 @@
 
 	/** Listening for the DM's changes as they happen (else checking every minute). */
 	let live = $state(false);
+	/** The link has closed: the page keeps what it shows but stops listening and checking. */
+	let ended = $state(false);
+	let stopAll = () => {};
+	function end() {
+		ended = true;
+		live = false;
+		stopAll();
+	}
+	// Closes on its own when the link does (moved later if the DM keeps it open).
+	$effect(() => {
+		if (ended) return;
+		const wait = Date.parse(view.closesAt) - Date.now();
+		const timer = setTimeout(end, Math.min(Math.max(0, wait), 2 ** 31 - 1));
+		return () => clearTimeout(timer);
+	});
 
 	/** What to fetch on the next refresh: everything, or just these towns. */
 	let wanted = { all: false, towns: new Set<string>(), seq: '' };
 
 	async function getJson<T>(path: string): Promise<T> {
 		const response = await fetch(`${page.url.pathname.replace(/\/$/, '')}/${path}`);
+		// 410: the DM closed the link (or it ran its 12 hours).
+		if (response.status === 410) end();
 		if (!response.ok) throw new Error(String(response.status));
 		return response.json() as Promise<T>;
 	}
@@ -44,6 +61,7 @@
 			const known = view.towns.some((t) => t.id === town.id);
 			view = {
 				...view,
+				closesAt: update.closesAt,
 				hereId: update.hereId,
 				heard: update.heard,
 				orders: update.orders,
@@ -69,6 +87,7 @@
 		let connectedBefore = false;
 		if (PUBLIC_SUPABASE_URL && PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
 			void import('@supabase/supabase-js').then(({ createClient }) => {
+				if (ended) return;
 				const client = createClient(PUBLIC_SUPABASE_URL!, PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
 					auth: { persistSession: false, autoRefreshToken: false }
 				});
@@ -94,15 +113,17 @@
 		// Only without live updates: check once a minute while the page is on screen.
 		let lastPoll = Date.now();
 		const timer = setInterval(() => {
-			if (live || document.visibilityState !== 'visible' || Date.now() - lastPoll < 60_000) return;
+			if (ended || live || document.visibilityState !== 'visible') return;
+			if (Date.now() - lastPoll < 60_000) return;
 			lastPoll = Date.now();
 			want(undefined, '');
 		}, 10_000);
-		return () => {
+		stopAll = () => {
 			clearInterval(timer);
 			refresher.stop();
 			stop();
 		};
+		return () => stopAll();
 	});
 
 	let query = $state('');
@@ -203,10 +224,18 @@
 <header class="head">
 	<h1>{view.party}</h1>
 	<p class="muted">
-		{view.campaign} · what your party knows ·
-		{#if live}<span class="live">● live</span>{:else}checks for changes every minute{/if}
+		{view.campaign} ·
+		{#if ended}closed{:else if live}<span class="live">● live</span>{:else}checks for changes every
+			minute{/if}
 	</p>
 </header>
+
+{#if ended}
+	<p class="card notice closed-note" role="status">
+		This link has closed, so this page has stopped updating. Ask your DM to reopen it, then
+		<button class="btn small" type="button" onclick={() => location.reload()}>reload</button>
+	</p>
+{/if}
 
 {#if here}
 	<section class="here">
@@ -303,6 +332,10 @@
 	.live {
 		color: var(--good);
 		font-weight: 600;
+	}
+	.closed-note {
+		padding: 0.75rem 1rem;
+		margin-bottom: 1.5rem;
 	}
 	h2 {
 		margin-top: 0;

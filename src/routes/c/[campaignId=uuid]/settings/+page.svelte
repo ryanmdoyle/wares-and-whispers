@@ -44,6 +44,18 @@
 		}
 	}
 
+	/** "11:40 PM", or "Sat 11:40 PM" when it isn't today. */
+	function when(iso: string) {
+		const at = new Date(iso);
+		const today = at.toDateString() === new Date().toDateString();
+		return at.toLocaleString(undefined, {
+			...(today ? {} : { weekday: 'short' }),
+			hour: 'numeric',
+			minute: '2-digit'
+		});
+	}
+	const isOpen = (closesAt: string | null) => !!closesAt && Date.parse(closesAt) > Date.now();
+
 	/** For `use:enhance`: asks before submitting. */
 	const askFirst =
 		(question: string) =>
@@ -143,11 +155,26 @@
 				<div class="player-link">
 					{#if party.playerToken}
 						{@const url = `${origin}/play/${party.playerToken}`}
+						{@const open = isOpen(party.playerLinkClosesAt)}
 						<span class="muted">Player link:</span>
 						<a href={url} target="_blank" rel="noopener">{url}</a>
 						<button class="btn small" type="button" onclick={() => copy(url, party.id)}>
 							{copied === party.id ? 'Copied!' : 'Copy'}
 						</button>
+						<span class="link-state" class:closed={!open}>
+							{open ? `Open until ${when(party.playerLinkClosesAt!)}` : 'Closed'}
+						</span>
+						<form method="POST" action="?/reopenPlayerLink" use:enhance>
+							<input type="hidden" name="partyId" value={party.id} />
+							<button
+								class="btn small"
+								class:primary={!open}
+								type="submit"
+								title="Open the same link for 12 hours from now"
+							>
+								{open ? 'Keep open 12 more hours' : 'Reopen for 12 hours'}
+							</button>
+						</form>
 						<form
 							method="POST"
 							action="?/newPlayerLink"
@@ -167,7 +194,7 @@
 						</form>
 						<span class="muted">
 							Players open it on their phones, no account needed, and see only what their party
-							knows.
+							knows. It stays open for 12 hours; reopen it at the start of each session.
 						</span>
 					{/if}
 				</div>
@@ -290,6 +317,13 @@
 	}
 	.player-link a {
 		overflow-wrap: anywhere;
+	}
+	.link-state {
+		color: var(--good);
+		font-weight: 600;
+	}
+	.link-state.closed {
+		color: var(--muted);
 	}
 	.badge {
 		font-size: 0.75rem;

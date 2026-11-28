@@ -36,23 +36,50 @@ function newToken(): string {
 		.replace(/=+$/, '');
 }
 
-/** Makes (or replaces, cutting off the old one) a party's player link. Returns its token. */
+/**
+ * How long a player link stays open once it's made or reopened: a long
+ * session. Closed, the same link works again when the DM reopens it, so
+ * players keep their bookmark; it just can't be watched between sessions,
+ * and pages left open stop listening.
+ */
+export const LINK_HOURS = 12;
+const closesAt = () => new Date(Date.now() + LINK_HOURS * 60 * 60 * 1000);
+
+/** Makes (or replaces, cutting off the old one) a party's player link, open for LINK_HOURS. */
 export async function newPlayerLink(db: DbOrTx, campaignId: string, partyId: string) {
 	await requireParty(db, campaignId, partyId);
 	const token = newToken();
-	await db.party.update({ where: { id: partyId }, data: { playerToken: token } });
+	await db.party.update({
+		where: { id: partyId },
+		data: { playerToken: token, playerLinkExpiresAt: closesAt() }
+	});
 	return token;
 }
 
-/** Turns a party's player link off. */
+/** Opens a party's player link for another LINK_HOURS from now: the same link, or a new one if it had none. */
+export async function reopenPlayerLink(db: DbOrTx, campaignId: string, partyId: string) {
+	const party = await requireParty(db, campaignId, partyId);
+	if (!party.playerToken) return newPlayerLink(db, campaignId, partyId);
+	await db.party.update({ where: { id: partyId }, data: { playerLinkExpiresAt: closesAt() } });
+	return party.playerToken;
+}
+
+/** Turns a party's player link off for good: reopening makes a new one. */
 export async function closePlayerLink(db: DbOrTx, campaignId: string, partyId: string) {
 	await requireParty(db, campaignId, partyId);
-	await db.party.update({ where: { id: partyId }, data: { playerToken: null } });
+	await db.party.update({
+		where: { id: partyId },
+		data: { playerToken: null, playerLinkExpiresAt: null }
+	});
 }
 
 type LinkedParty = Awaited<ReturnType<typeof partyByToken>>;
 
-/** The party a player link belongs to. A wrong or turned-off link is a 404. */
+/**
+ * The party a player link belongs to. A wrong or turned-off link is a 404; one
+ * that's closed until the DM reopens it is a 410, which open pages take as
+ * their cue to stop.
+ */
 async function partyByToken(db: Db, token: string) {
 	const party = token
 		? await db.party.findUnique({
@@ -62,13 +89,20 @@ async function partyByToken(db: Db, token: string) {
 					name: true,
 					campaignId: true,
 					currentTownId: true,
+					playerLinkExpiresAt: true,
 					campaign: { select: { name: true, standingPrices: true } }
 				}
 			})
 		: null;
-	if (!party) error(404, 'This player link is not in use.');
-	return party;
+	if (!party) error(404, "This player link isn't in use. Ask your DM for the current one.");
+	const closes = party.playerLinkExpiresAt;
+	if (!closes || closes.getTime() <= Date.now()) error(410, CLOSED);
+	return { ...party, closesAt: closes };
 }
+
+/** What players see when their link is closed. */
+export const CLOSED =
+	'This link is closed for now. Ask your DM to reopen it, then reload this page.';
 
 /** Towns the party knows: ones it has been told about or done anything in, and where it is. */
 async function knownTownIds(db: Db, party: LinkedParty): Promise<Set<string>> {
@@ -273,6 +307,7 @@ async function playerLists(db: Db, party: LinkedParty, families: Family[]): Prom
 	}
 
 	return {
+		closesAt: party.closesAt.toISOString(),
 		hereId: party.currentTownId,
 		heard: heard.map(({ rumour }) => ({
 			text: renderText(rumour.text, families),

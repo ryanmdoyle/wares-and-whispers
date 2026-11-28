@@ -12,6 +12,8 @@ export interface PlayerView {
 	party: string;
 	/** The Realtime channel that says when to fetch this again (carries no data). */
 	topic: string;
+	/** When the link closes (ISO time): open pages stop then, until the DM reopens it. */
+	closesAt: string;
 	/** The town the party is in now, if the DM has said. */
 	hereId: string | null;
 	towns: PlayerTown[];
@@ -56,7 +58,7 @@ export interface PlayerShop {
 }
 
 /** The lists that change with almost anything the party does. */
-export type PlayerLists = Pick<PlayerView, 'hereId' | 'heard' | 'orders' | 'bought'>;
+export type PlayerLists = Pick<PlayerView, 'closesAt' | 'hereId' | 'heard' | 'orders' | 'bought'>;
 
 /**
  * A refresh of one town after a change there: the town as the party sees it
