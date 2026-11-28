@@ -10,6 +10,8 @@ import type { Relation, RegionId, ShopType, StockItem, TierId } from '#lib/types
 export interface PlayerView {
 	campaign: string;
 	party: string;
+	/** The Realtime channel that says when to fetch this again (carries no data). */
+	topic: string;
 	/** The town the party is in now, if the DM has said. */
 	hereId: string | null;
 	towns: PlayerTown[];

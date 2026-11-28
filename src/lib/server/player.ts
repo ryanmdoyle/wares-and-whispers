@@ -8,6 +8,7 @@ import { partyPrices, relationOf, remaining } from '#lib/tracking.ts';
 import type { Family, Settlement, Shop } from '#lib/types.ts';
 import { campaignFamilies, requireParty } from './campaigns.ts';
 import type { Db, DbOrTx } from './db.ts';
+import { campaignTopic } from './realtime.ts';
 import { loadTownsForParty, partyPurchases } from './towns.ts';
 
 /*
@@ -109,6 +110,7 @@ export async function playerView(db: Db, token: string): Promise<PlayerView> {
 	return {
 		campaign: party.campaign.name,
 		party: party.name,
+		topic: campaignTopic(party.campaignId),
 		hereId: party.currentTownId,
 		towns: towns.map((t) => playerTown(t, families, standingPrices)),
 		heard: heardRumours(towns).map((h) => ({

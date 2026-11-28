@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
+	import { PUBLIC_SUPABASE_PUBLISHABLE_KEY, PUBLIC_SUPABASE_URL } from '$app/env/public';
+	import { coalesce } from '#lib/live.ts';
 	import { getRegion } from '#lib/data/regions.ts';
 	import { getTier } from '#lib/data/tiers.ts';
 	import { formatPrice } from '#lib/money.ts';
@@ -13,12 +15,44 @@
 	const here = $derived(view.towns.find((t) => t.id === view.hereId));
 	const elsewhere = $derived(view.towns.filter((t) => t.id !== view.hereId));
 
-	// Keep up with the DM while the page is open (live updates will replace this).
+	/** Listening for the DM's changes as they happen (else checking every 30 seconds). */
+	let live = $state(false);
+
 	onMount(() => {
+		// Pings from the server say something changed; this page then fetches
+		// its own view again, a couple of seconds apart at most.
+		const refresher = coalesce(() => invalidateAll());
+		let stop = () => {};
+		if (PUBLIC_SUPABASE_URL && PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
+			void import('@supabase/supabase-js').then(({ createClient }) => {
+				const client = createClient(PUBLIC_SUPABASE_URL!, PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+					auth: { persistSession: false, autoRefreshToken: false }
+				});
+				const channel = client
+					.channel(view.topic)
+					.on('broadcast', { event: 'changed' }, () => refresher.ping())
+					.subscribe((status) => {
+						const was = live;
+						live = status === 'SUBSCRIBED';
+						// Back after a dropped connection: catch up on anything missed.
+						if (live && !was) refresher.ping();
+					});
+				stop = () => void client.removeChannel(channel);
+			});
+		}
+		// A slow check as well, in case live updates aren't available or drop.
+		let lastPoll = Date.now();
 		const timer = setInterval(() => {
-			if (document.visibilityState === 'visible') void invalidateAll();
-		}, 30_000);
-		return () => clearInterval(timer);
+			const every = live ? 5 * 60_000 : 30_000;
+			if (document.visibilityState !== 'visible' || Date.now() - lastPoll < every) return;
+			lastPoll = Date.now();
+			refresher.ping();
+		}, 10_000);
+		return () => {
+			clearInterval(timer);
+			refresher.stop();
+			stop();
+		};
 	});
 
 	let query = $state('');
@@ -118,7 +152,10 @@
 
 <header class="head">
 	<h1>{view.party}</h1>
-	<p class="muted">{view.campaign} · what your party knows · keeps itself up to date</p>
+	<p class="muted">
+		{view.campaign} · what your party knows ·
+		{#if live}<span class="live">● live</span>{:else}checks for changes every 30 seconds{/if}
+	</p>
 </header>
 
 {#if here}
@@ -212,6 +249,10 @@
 <style>
 	.head p {
 		margin: 0 0 1rem;
+	}
+	.live {
+		color: var(--good);
+		font-weight: 600;
 	}
 	h2 {
 		margin-top: 0;

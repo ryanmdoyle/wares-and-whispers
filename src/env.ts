@@ -14,5 +14,10 @@ export const variables = defineEnvVars({
 		description:
 			"Supabase's publishable (anon) key. Browsers see it; row-level security keeps it away from every table.",
 		schema: optional
+	},
+	DATABASE_URL: {
+		description:
+			"Postgres for Node hosts (Vercel, `npm run dev`): on Vercel, Supabase's transaction pooler. Cloudflare uses its Hyperdrive binding instead.",
+		schema: optional
 	}
 });

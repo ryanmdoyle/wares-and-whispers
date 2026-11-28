@@ -1,16 +1,10 @@
-import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient, type Prisma } from './prisma/client.ts';
-
-export type Db = PrismaClient;
+import type { Prisma, PrismaClient } from './prisma/client.ts';
 
 /**
- * A Prisma client for one request. A Worker can't reuse a database connection
- * across requests, so each request opens its own through Hyperdrive, which
- * keeps the real connections to Postgres warm and pooled.
+ * The app's database client. Each host makes it its own way (see
+ * `src/lib/server/platform/`); this is the type everything else uses.
  */
-export function createDb(connectionString: string): Db {
-	return new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
-}
+export type Db = PrismaClient;
 
 /** The client inside `db.$transaction(async (tx) => …)`. */
 export type Tx = Prisma.TransactionClient;

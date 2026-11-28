@@ -4,9 +4,10 @@ import { error, type RequestEvent } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { dev } from '$app/env';
 import { PUBLIC_SUPABASE_PUBLISHABLE_KEY, PUBLIC_SUPABASE_URL } from '$app/env/public';
-import { env, waitUntil } from 'cloudflare:workers';
-import { createDb, type Db } from '#lib/server/db.ts';
+import { afterResponse, closeDb, openDb } from '#platform';
+import type { Db } from '#lib/server/db.ts';
 import { DEV_COOKIE, DEV_USER } from '#lib/server/devauth.ts';
+import { announce, campaignTopic, changedCampaign } from '#lib/server/realtime.ts';
 
 /** Supabase for one request, keeping its sign-in cookies in step with the browser's. */
 function supabaseFor(event: RequestEvent): SupabaseClient | null {
@@ -42,22 +43,36 @@ export const handle: Handle = async ({ event, resolve }) => {
 	let db: Db | undefined;
 	Object.defineProperty(event.locals, 'db', {
 		get(): Db {
-			if (db) return db;
-			const connectionString = env.HYPERDRIVE?.connectionString;
-			if (!connectionString) error(503, 'The database is not configured.');
-			db = createDb(connectionString);
+			db ??= openDb() ?? error(503, 'The database is not configured.');
 			return db;
 		}
 	});
 
+	let response: Response | undefined;
 	try {
-		return await resolve(event, {
+		response = await resolve(event, {
 			// Supabase reads these when it runs in the browser after a server load.
 			filterSerializedResponseHeaders: (name) =>
 				name === 'content-range' || name === 'x-supabase-api-version'
 		});
+		return response;
 	} finally {
-		// Close the connection after the response is on its way.
-		if (db) waitUntil(db.$disconnect());
+		if (db) closeDb(db);
+		// Tell the campaign's open player pages to fetch again, after responding.
+		const campaignId = changedCampaign(
+			event.request.method,
+			event.route.id,
+			response?.status ?? 500,
+			event.params
+		);
+		if (campaignId && PUBLIC_SUPABASE_URL && PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
+			afterResponse(
+				announce({
+					url: PUBLIC_SUPABASE_URL,
+					key: PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+					topic: campaignTopic(campaignId)
+				}).catch((err) => console.warn('Live update not sent:', err))
+			);
+		}
 	}
 };

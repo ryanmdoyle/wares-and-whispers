@@ -5,11 +5,17 @@
 	"type": "module",
 	"imports": {
 		"#lib": "./src/lib/index.js",
-		"#lib/*": "./src/lib/*"
+		"#lib/*": "./src/lib/*",
+		"#platform": {
+			"workerd": "./src/lib/server/platform/cloudflare.ts",
+			"default": "./src/lib/server/platform/node.ts"
+		}
 	},
 	"scripts": {
 		"dev": "vite dev",
+		"dev:cloudflare": "DEPLOY_TARGET=cloudflare vite dev",
 		"build": "vite build",
+		"build:cloudflare": "DEPLOY_TARGET=cloudflare vite build",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync && prisma generate || echo \"\"",
 		"check": "svelte-kit sync && prisma generate && svelte-check --tsconfig ./tsconfig.json",
@@ -25,6 +31,7 @@
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-cloudflare": "9.0.1",
+		"@sveltejs/adapter-vercel": "7.0.5",
 		"@sveltejs/kit": "^3.2.0",
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
 		"@types/node": "^22.20.5",
@@ -44,6 +51,7 @@
 		"@prisma/client": "7.10.1",
 		"@supabase/ssr": "0.12.7",
 		"@supabase/supabase-js": "2.119.2",
+		"@vercel/functions": "3.11.3",
 		"pg": "8.23.1"
 	}
 }
