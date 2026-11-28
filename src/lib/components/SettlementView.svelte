@@ -28,38 +28,77 @@
 		setVisited,
 		townProgress
 	} from '#lib/tracking.ts';
-	import type { Settlement, ShopType } from '#lib/types.ts';
+	import type { TownContext, TownOp } from '#lib/townops.ts';
+	import type { FamilyRole, Settlement, Shop, ShopType } from '#lib/types.ts';
 	import { tick, type Snippet } from 'svelte';
 
 	/**
-	 * Pass `onChange` to allow rerolling shops and rumours, `onTrack` to record
-	 * what the party has done (visits, rumours told, standing; defaults to
-	 * `onChange`), and `actions` to put buttons in a column to the right of the
-	 * town's name and description.
+	 * Pass `run` to send each change to the server as a `TownOp` (a saved town
+	 * in an account), with `context` for the campaign's families, kin and
+	 * must-haves. Without them it works in the browser, as before: `onChange`
+	 * allows rerolling shops and rumours, `onTrack` records what the party has
+	 * done (visits, rumours told, standing; defaults to `onChange`), and the
+	 * stores supply families and kin. `actions` puts buttons in a column to the
+	 * right of the town's name and description.
 	 */
 	let {
 		settlement,
+		run,
+		context,
 		onChange,
 		onTrack = onChange,
 		actions
 	}: {
 		settlement: Settlement;
+		run?: (op: TownOp) => Promise<void>;
+		context?: TownContext;
 		onChange?: (next: Settlement) => void;
 		onTrack?: (next: Settlement) => void;
 		actions?: Snippet;
 	} = $props();
 
 	const progress = $derived(townProgress(settlement));
+	const editable = $derived(Boolean(run || onChange));
+	const trackable = $derived(Boolean(run || onTrack));
+
+	/** What the browser-only app feeds the generator for this town. */
+	const input = () => towns.inputFor(undefined, settlement.id);
+
+	/**
+	 * Makes a change: on the server when there's `run`, otherwise here with the
+	 * pure function `local`, handed to `onChange` (or `onTrack` for tracking).
+	 */
+	async function act(op: TownOp, local: () => Settlement, tracking = false) {
+		if (run) return run(op);
+		const handler = tracking ? onTrack : onChange;
+		handler?.(local());
+	}
+
+	const familyOf = (id: FamilyRole) =>
+		context?.families.find((f) => f.id === id) ?? families.get(id);
+	const kinOf = (shop: Shop) =>
+		context
+			? (context.kin[shop.id] ?? [])
+			: towns.kinOf(familyForShop(shop.type), settlement.id, shop.id);
+	const standingPrices = $derived(
+		context?.standingPrices ?? campaigns.active.standingPrices ?? true
+	);
+	const mustHaves = $derived(context?.mustHaves ?? campaigns.active.mustHaves ?? []);
+
+	/** Makes a change that adds a shop, then scrolls to the new one. */
+	async function addAndShow(op: TownOp, local: () => Settlement) {
+		const before = new Set(settlement.shops.map((s) => s.id));
+		await act(op, local);
+		await tick();
+		const added = settlement.shops.find((s) => !before.has(s.id));
+		if (added) document.getElementById(`shop-${added.id}`)?.scrollIntoView();
+	}
 
 	/** Writes up one more shop of a type, then scrolls to it. */
-	async function detailAnother(type: ShopType) {
-		if (!onChange) return;
-		const before = new Set(settlement.shops.map((s) => s.id));
-		const next = detailAnotherShop(settlement, type, towns.inputFor(undefined, settlement.id));
-		onChange(next);
-		const added = next.shops.find((s) => !before.has(s.id));
-		await tick();
-		if (added) document.getElementById(`shop-${added.id}`)?.scrollIntoView();
+	function detailAnother(type: ShopType) {
+		return addAndShow({ op: 'detailAnother', type }, () =>
+			detailAnotherShop(settlement, type, input())
+		);
 	}
 
 	let newShopType = $state<ShopType>('inn');
@@ -68,34 +107,28 @@
 	/** Adds a shop to a town from a book, then scrolls to it. */
 	async function addShop(event: SubmitEvent) {
 		event.preventDefault();
-		if (!onChange) return;
-		const before = new Set(settlement.shops.map((s) => s.id));
-		const next = addBookShop(
-			settlement,
-			newShopType,
-			towns.inputFor(undefined, settlement.id),
-			newShopName
-		);
-		onChange(next);
+		const type = newShopType;
+		const name = newShopName;
 		newShopName = '';
-		const added = next.shops.find((s) => !before.has(s.id));
-		await tick();
-		if (added) document.getElementById(`shop-${added.id}`)?.scrollIntoView();
+		await addAndShow({ op: 'addShop', type, name }, () =>
+			addBookShop(settlement, type, input(), name)
+		);
 	}
 
 	/** Time passes: new stock in one shop, or all of them. */
 	function restockShops(shopId?: string) {
-		if (!onChange) return;
 		const sold = settlement.shops.some(
 			(s) => (!shopId || s.id === shopId) && s.stock.some((i) => i.sold)
 		);
 		const what = shopId ? 'this shop' : 'every shop in town';
 		if (sold && !confirm(`Restock ${what}? What the party bought is cleared.`)) return;
-		onChange(restock(settlement, towns.inputFor(undefined, settlement.id), shopId));
+		return act(shopId ? { op: 'restock', shopId } : { op: 'restock' }, () =>
+			restock(settlement, input(), shopId)
+		);
 	}
 
 	/** Town minimums this town lacks (a town saved before they were added). */
-	const missing = $derived(missingMustHaves(settlement, campaigns.active.mustHaves));
+	const missing = $derived(missingMustHaves(settlement, mustHaves));
 
 	const tier = $derived(getTier(settlement.tier));
 	const region = $derived(getRegion(settlement.region));
@@ -151,7 +184,7 @@
 								{t.total}
 								{#if t.total > t.shown}
 									<span class="muted">{`(${t.shown} detailed)`}</span>
-									{#if onChange}
+									{#if editable}
 										<button
 											class="link no-print"
 											type="button"
@@ -167,7 +200,7 @@
 					{/each}
 				</ul>
 			{/if}
-			{#if settlement.fromBook && onChange}
+			{#if settlement.fromBook && editable}
 				<form class="add-shop no-print" onsubmit={addShop}>
 					<select bind:value={newShopType} aria-label="Kind of shop to add">
 						{#each SHOP_RULES as rule (rule.type)}
@@ -200,7 +233,7 @@
 		{/if}
 	</div>
 
-	{#if onChange && settlement.shops.length}
+	{#if editable && settlement.shops.length}
 		<div class="shops-bar no-print">
 			<button class="btn small" type="button" onclick={() => restockShops()}>
 				Restock every shop
@@ -214,13 +247,15 @@
 				<button
 					class="btn small"
 					type="button"
-					onclick={() => onChange(stockMustHaves(settlement, campaigns.active.mustHaves))}
+					onclick={() => act({ op: 'stockMustHaves' }, () => stockMustHaves(settlement, mustHaves))}
 				>
 					Add town minimums
 				</button>
 				<span class="muted">
 					Not in town yet: {missing.map((m) => m.name).join(', ')}.
-					<a href="{resolve('/campaigns')}#town-minimums">Change them</a>
+					<a href={context?.minimumsHref ?? `${resolve('/campaigns')}#town-minimums`}>
+						Change them
+					</a>
 				</span>
 			</div>
 		{/if}
@@ -228,34 +263,100 @@
 	<div class="shops">
 		{#each settlement.shops as shop (shop.id)}
 			{@const familyId = familyForShop(shop.type)}
+			{@const id = shop.id}
 			<ShopCard
 				{shop}
-				family={families.get(familyId)}
-				kin={towns.kinOf(familyId, settlement.id, shop.id)}
-				standingPrices={campaigns.active.standingPrices ?? true}
+				family={familyOf(familyId)}
+				kin={kinOf(shop)}
+				{standingPrices}
 				region={settlement.region}
-				onReroll={onChange
-					? () =>
-							onChange(rerollShop(settlement, shop.id, towns.inputFor(undefined, settlement.id)))
+				onReroll={editable
+					? () => act({ op: 'rerollShop', shopId: id }, () => rerollShop(settlement, id, input()))
 					: undefined}
-				onRumour={onChange
+				onRumour={editable
 					? () =>
-							onChange(rerollRumour(settlement, shop.id, towns.inputFor(undefined, settlement.id)))
+							act({ op: 'rerollRumour', shopId: id }, () => rerollRumour(settlement, id, input()))
 					: undefined}
-				onVisited={onTrack ? (v) => onTrack(setVisited(settlement, shop.id, v)) : undefined}
-				onTold={onTrack ? (v) => onTrack(setRumourTold(settlement, shop.id, v)) : undefined}
-				onRelation={onTrack ? (r) => onTrack(setRelation(settlement, shop.id, r)) : undefined}
-				onNote={onTrack ? (n) => onTrack(setNote(settlement, shop.id, n)) : undefined}
-				onEditRumour={onTrack ? (p) => onTrack(editRumour(settlement, shop.id, p)) : undefined}
-				onSell={onTrack ? (item, d) => onTrack(sell(settlement, shop.id, item, d)) : undefined}
-				onOrder={onTrack ? (name, a) => onTrack(setOrder(settlement, shop.id, name, a)) : undefined}
-				onRestock={onChange ? () => restockShops(shop.id) : undefined}
-				onRename={onTrack ? (p) => onTrack(renameShop(settlement, shop.id, p)) : undefined}
-				onRemove={onChange ? () => onChange(removeShop(settlement, shop.id)) : undefined}
+				onVisited={trackable
+					? (value) =>
+							act(
+								{ op: 'visited', shopId: id, value },
+								() => setVisited(settlement, id, value),
+								true
+							)
+					: undefined}
+				onTold={trackable
+					? (value) =>
+							act(
+								{ op: 'told', shopId: id, value },
+								() => setRumourTold(settlement, id, value),
+								true
+							)
+					: undefined}
+				onRelation={trackable
+					? (value) =>
+							act(
+								{ op: 'relation', shopId: id, value },
+								() => setRelation(settlement, id, value),
+								true
+							)
+					: undefined}
+				onNote={trackable
+					? (value) =>
+							act({ op: 'note', shopId: id, value }, () => setNote(settlement, id, value), true)
+					: undefined}
+				onEditRumour={trackable
+					? (patch) =>
+							act(
+								{ op: 'editRumour', shopId: id, patch },
+								() => editRumour(settlement, id, patch),
+								true
+							)
+					: undefined}
+				onSell={trackable
+					? (item, delta) =>
+							act(
+								{ op: 'sell', shopId: id, item, delta },
+								() => sell(settlement, id, item, delta),
+								true
+							)
+					: undefined}
+				onOrder={trackable
+					? (name, action) =>
+							act(
+								{ op: 'order', shopId: id, name, action },
+								() => setOrder(settlement, id, name, action),
+								true
+							)
+					: undefined}
+				onRestock={editable ? () => restockShops(id) : undefined}
+				onRename={trackable
+					? (patch) =>
+							act(
+								{ op: 'rename', shopId: id, patch },
+								() => renameShop(settlement, id, patch),
+								true
+							)
+					: undefined}
+				onRemove={editable
+					? () => act({ op: 'removeShop', shopId: id }, () => removeShop(settlement, id))
+					: undefined}
 				itemFor={(name, qty) => itemForShop(settlement, shop, name, qty)}
-				onAddItem={onTrack ? (item) => onTrack(addStockItem(settlement, shop.id, item)) : undefined}
-				onRemoveItem={onTrack
-					? (name) => onTrack(removeStockItem(settlement, shop.id, name))
+				onAddItem={trackable
+					? (item) =>
+							act(
+								{ op: 'addItem', shopId: id, item },
+								() => addStockItem(settlement, id, item),
+								true
+							)
+					: undefined}
+				onRemoveItem={trackable
+					? (name) =>
+							act(
+								{ op: 'removeItem', shopId: id, name },
+								() => removeStockItem(settlement, id, name),
+								true
+							)
 					: undefined}
 			/>
 		{/each}

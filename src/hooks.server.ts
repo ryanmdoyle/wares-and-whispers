@@ -2,9 +2,11 @@ import { createServerClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { error, type RequestEvent } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
+import { dev } from '$app/env';
 import { PUBLIC_SUPABASE_PUBLISHABLE_KEY, PUBLIC_SUPABASE_URL } from '$app/env/public';
 import { env, waitUntil } from 'cloudflare:workers';
 import { createDb, type Db } from '#lib/server/db.ts';
+import { DEV_COOKIE, DEV_USER } from '#lib/server/devauth.ts';
 
 /** Supabase for one request, keeping its sign-in cookies in step with the browser's. */
 function supabaseFor(event: RequestEvent): SupabaseClient | null {
@@ -32,6 +34,8 @@ async function signedIn(supabase: SupabaseClient | null): Promise<SignedInUser |
 export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.supabase = supabaseFor(event);
 	event.locals.user = await signedIn(event.locals.supabase);
+	// `npm run dev` only: the local test DM (see devauth.ts).
+	if (dev && !event.locals.user && event.cookies.get(DEV_COOKIE)) event.locals.user = DEV_USER;
 
 	// Opened the first time something uses it, so pages that don't need the
 	// database (the generator) never connect.

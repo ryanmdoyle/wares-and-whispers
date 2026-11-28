@@ -1,4 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { dev } from '$app/env';
 import { PUBLIC_SUPABASE_URL } from '$app/env/public';
 import { isProvider, PROVIDERS, safeNext } from '#lib/server/auth.ts';
 import { ensureProfile } from '#lib/server/profiles.ts';
@@ -12,6 +13,8 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	if (locals.user) redirect(303, safeNext(url.searchParams.get('next')));
 	return {
 		configured: Boolean(locals.supabase),
+		/** `npm run dev` only: sign in as a local test DM without Supabase. */
+		devSignIn: dev,
 		providers: PROVIDERS.map((p) => ({ ...p })),
 		problem: url.searchParams.get('error')
 	};

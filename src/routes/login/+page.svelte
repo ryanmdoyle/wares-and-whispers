@@ -27,6 +27,15 @@
 	</p>
 </header>
 
+{#if data.devSignIn}
+	<form class="card notice dev" method="POST" action="/dev/sign-in">
+		<p>
+			<strong>Developing locally:</strong> sign in as a test DM, using the local database instead of Supabase.
+		</p>
+		<button class="btn primary" type="submit">Sign in as the test DM</button>
+	</form>
+{/if}
+
 {#if !data.configured}
 	<p class="card notice">{PROBLEMS['auth-not-configured']}</p>
 {:else if form && 'sent' in form && form.sent}
@@ -147,6 +156,13 @@
 		background: var(--surface-2);
 	}
 	.notice h2 {
+		margin-top: 0;
+	}
+	.dev {
+		margin-bottom: 1.5rem;
+		--frame: var(--action);
+	}
+	.dev p {
 		margin-top: 0;
 	}
 </style>

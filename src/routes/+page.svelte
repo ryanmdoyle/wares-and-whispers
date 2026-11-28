@@ -13,7 +13,60 @@
 	import { load, save } from '#lib/stores/storage.ts';
 	import { towns } from '#lib/stores/towns.svelte.ts';
 	import { view } from '#lib/stores/view.svelte.ts';
-	import type { RegionId, Settlement, TierId } from '#lib/types.ts';
+	import { postJson } from '#lib/client/api.ts';
+	import {
+		TOWN_LINKS,
+		type TownContext,
+		type TownLinks,
+		type TownOp,
+		type TownPage
+	} from '#lib/townops.ts';
+	import type { Family, MustHave, RegionId, Settlement, TierId } from '#lib/types.ts';
+	import { setContext } from 'svelte';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+
+	/**
+	 * Signed in, towns are built on the server with the campaign's families and
+	 * history, and saved to the campaign. Signed out, everything happens in
+	 * this browser as before.
+	 */
+	const campaignId = $derived(data.user ? data.campaignId : null);
+	/** What the server said about the campaign with the last town it built. */
+	let campaign = $state<{
+		name: string;
+		standingPrices: boolean;
+		families: Family[];
+		mustHaves: MustHave[];
+		towns: { id: string; name: string }[];
+	} | null>(null);
+	let kin = $state<TownPage['kin']>({});
+	let savedId = $state<string | null>(null);
+	let problem = $state('');
+
+	setContext<TownLinks>(TOWN_LINKS, {
+		saved: (townName) => {
+			if (!campaignId) {
+				const local = towns.list.find((t) => t.name === townName);
+				return local && { href: `${resolve('/towns')}?id=${encodeURIComponent(local.id)}` };
+			}
+			const found = campaign?.towns.find((t) => t.name === townName);
+			return found && { href: `/c/${campaignId}/towns/${found.id}` };
+		}
+	});
+
+	const context = $derived<TownContext | undefined>(
+		campaignId && campaign
+			? {
+					families: campaign.families,
+					kin,
+					standingPrices: campaign.standingPrices,
+					mustHaves: campaign.mustHaves,
+					minimumsHref: `/c/${campaignId}/settings#town-minimums`
+				}
+			: undefined
+	);
 
 	const params = page.url.searchParams;
 	let size = $state<TierId | ''>((params.get('size') as TierId) ?? '');
@@ -28,7 +81,17 @@
 	let settlement = $state<Settlement | null>(null);
 	let copied = $state(false);
 
-	const saved = $derived(settlement ? towns.has(settlement.id) : false);
+	const saved = $derived(
+		campaignId ? Boolean(savedId) : settlement ? towns.has(settlement.id) : false
+	);
+	/** The seed, size, region, name and version the shown town was built from. */
+	let built = $state<{
+		seed: string;
+		version: number;
+		size: string;
+		region: string;
+		name: string;
+	}>();
 
 	/**
 	 * Builds (or reopens) a town. `version` is the content version: links carry
@@ -36,17 +99,22 @@
 	 * new names, quirks and rumours are added.
 	 */
 	function build(seed: string, version: number) {
-		const fresh = generateSettlement({
-			...towns.inputFor(version),
-			seed,
-			tier: size || undefined,
-			region: region === 'random' ? undefined : region,
-			name,
-			contentVersion: version,
-			campaignId: campaigns.active.id
-		});
-		// If this town is saved, show the saved copy (keeps rerolls and notes).
-		settlement = towns.get(fresh.id) ?? fresh;
+		built = { seed, version, size, region, name: name.trim() };
+		if (campaignId) {
+			void buildInCampaign(campaignId);
+		} else {
+			const fresh = generateSettlement({
+				...towns.inputFor(version),
+				seed,
+				tier: size || undefined,
+				region: region === 'random' ? undefined : region,
+				name,
+				contentVersion: version,
+				campaignId: campaigns.active.id
+			});
+			// If this town is saved, show the saved copy (keeps rerolls and notes).
+			settlement = towns.get(fresh.id) ?? fresh;
+		}
 		const query = new URLSearchParams({ seed, v: String(version) });
 		if (size) query.set('size', size);
 		query.set('region', region);
@@ -56,6 +124,75 @@
 		const url = new URL(location.href);
 		url.search = query.toString();
 		goto(url, { replace: true, shallow: true });
+	}
+
+	/** Builds (or finds the saved copy of) the town in the signed-in DM's campaign. */
+	async function buildInCampaign(id: string) {
+		if (!built) return;
+		const query = new URLSearchParams({ seed: built.seed, v: String(built.version) });
+		if (built.size) query.set('size', built.size);
+		query.set('region', built.region);
+		if (built.name) query.set('name', built.name);
+		try {
+			const response = await fetch(`/c/${id}/preview?${query}`);
+			if (!response.ok)
+				throw new Error(`The server couldn't build that town (${response.status}).`);
+			const answer = (await response.json()) as {
+				page: TownPage;
+				towns: { id: string; name: string }[];
+				campaign: { name: string; standingPrices: boolean };
+				families: Family[];
+				mustHaves: MustHave[];
+			};
+			campaign = {
+				...answer.campaign,
+				families: answer.families,
+				mustHaves: answer.mustHaves,
+				towns: answer.towns
+			};
+			show(answer.page);
+			problem = '';
+		} catch (err) {
+			problem = err instanceof Error ? err.message : "The server couldn't build that town.";
+		}
+	}
+
+	function show(page: TownPage) {
+		settlement = page.town;
+		kin = page.kin;
+		savedId = page.savedId;
+	}
+
+	/** Saves the shown town to the campaign. Returns its id. */
+	async function saveToCampaign(): Promise<string> {
+		if (savedId) return savedId;
+		if (!campaignId || !built) throw new Error('Nothing to save.');
+		const { id } = await postJson<{ id: string }>(`/c/${campaignId}/save`, {
+			seed: built.seed,
+			version: built.version,
+			tier: built.size || undefined,
+			region: built.region,
+			name: built.name
+		});
+		savedId = id;
+		await buildInCampaign(campaignId);
+		return id;
+	}
+
+	/** Changes go one at a time; the first saves the town if it isn't yet. */
+	let queue: Promise<unknown> = Promise.resolve();
+	function run(op?: TownOp): Promise<void> {
+		const next = queue.then(async () => {
+			try {
+				const id = await saveToCampaign();
+				if (op) show(await postJson<TownPage>(`/c/${campaignId}/towns/${id}/ops`, op));
+				problem = '';
+			} catch (err) {
+				problem = err instanceof Error ? err.message : 'That change could not be saved.';
+			}
+		});
+		queue = next;
+		return next;
 	}
 
 	function generateNew() {
@@ -132,8 +269,10 @@
 		const seed = query.get('seed');
 		if (!seed) return;
 		const nextName = query.get('name') ?? '';
-		// Our own address-bar update after building.
-		if (settlement?.seed === seed && nextName.trim() === name.trim()) return;
+		// Our own address-bar update after building. (Signed in, the town arrives
+		// from the server after this, so check what was asked for.)
+		const shown = built ?? (settlement && { seed: settlement.seed, name: name.trim() });
+		if (shown?.seed === seed && nextName.trim() === shown.name) return;
 		const linkSize = query.get('size');
 		size = TIERS.some((t) => t.id === linkSize) ? (linkSize as TierId) : '';
 		const linkRegion = query.get('region');
@@ -219,10 +358,25 @@
 	</form>
 </div>
 <p class="book-link no-print">
-	Running a published adventure? <a href={resolve('/towns/new')}>Set up a town from the book</a>
+	Running a published adventure? <a
+		href={campaignId ? `/c/${campaignId}/towns/new` : resolve('/towns/new')}
+	>
+		Set up a town from the book
+	</a>
 	with its own name and shops, run by your families.
 </p>
-<TownMinimums />
+{#if campaignId}
+	{#if campaign}
+		<TownMinimums
+			mustHaves={campaign.mustHaves}
+			campaignName={campaign.name}
+			href="/c/{campaignId}/settings#town-minimums"
+		/>
+	{/if}
+{:else}
+	<TownMinimums />
+{/if}
+{#if problem}<p class="card notice problem" role="alert">{problem}</p>{/if}
 
 {#if settlement}
 	{#if (settlement.contentVersion ?? 1) < CONTENT_VERSION}
@@ -238,19 +392,42 @@
 			</button>
 		</p>
 	{/if}
-	<SettlementView {settlement} onChange={update} onTrack={track}>
+	<SettlementView
+		{settlement}
+		run={campaignId ? run : undefined}
+		{context}
+		onChange={update}
+		onTrack={track}
+	>
 		{#snippet actions()}
 			<div class="toolbar">
 				<div class="buttons">
-					<button
-						class="btn"
-						type="button"
-						onclick={() =>
-							settlement && (saved ? towns.remove(settlement.id) : towns.put(settlement))}
-						aria-pressed={saved}
-					>
-						{saved ? '★ Saved' : '☆ Save town'}
-					</button>
+					{#if campaignId}
+						{#if savedId}
+							<a class="btn" href="/c/{campaignId}/towns/{savedId}" title="Open it in Saved towns">
+								★ Saved
+							</a>
+						{:else}
+							<button
+								class="btn"
+								type="button"
+								onclick={() => run()}
+								title="Save to {campaign?.name ?? 'your campaign'}"
+							>
+								☆ Save town
+							</button>
+						{/if}
+					{:else}
+						<button
+							class="btn"
+							type="button"
+							onclick={() =>
+								settlement && (saved ? towns.remove(settlement.id) : towns.put(settlement))}
+							aria-pressed={saved}
+						>
+							{saved ? '★ Saved' : '☆ Save town'}
+						</button>
+					{/if}
 					<button class="btn" type="button" onclick={copyLink}>
 						{copied ? 'Copied!' : 'Copy link'}
 					</button>
@@ -373,6 +550,10 @@
 		padding: 0.6rem 0.9rem;
 		margin: 0 0 1rem;
 		font-size: 0.92rem;
+	}
+	.problem {
+		color: var(--danger);
+		--frame: var(--danger);
 	}
 	.link {
 		background: none;

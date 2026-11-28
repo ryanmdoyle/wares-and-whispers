@@ -28,7 +28,7 @@ import {
 	townProgress,
 	type Kin
 } from '#lib/tracking.ts';
-import type { TownOp } from '#lib/townops.ts';
+import type { TownOp, TownPage } from '#lib/townops.ts';
 import type {
 	Family,
 	RegionId,
@@ -36,6 +36,7 @@ import type {
 	Settlement,
 	Shop as ShopView,
 	Shopkeeper,
+	ShopType,
 	StockItem,
 	TierId
 } from '#lib/types.ts';
@@ -182,15 +183,6 @@ async function loadTown(
 
 // ── What pages get ─────────────────────────────────────────────────────────
 
-export interface TownPage {
-	/** As the party sees it, names filled in. Its id is the database id once saved. */
-	town: Settlement;
-	/** Relatives of each shop's keeper the party has met, by shop id. */
-	kin: Record<string, Kin[]>;
-	/** Set once the town is saved in the campaign. */
-	savedId: string | null;
-}
-
 /**
  * For each shop, other members of its family the party has met anywhere in
  * the campaign (including keepers since replaced), same town first.
@@ -267,6 +259,8 @@ export interface TownSummary {
 	population: number;
 	fromBook: boolean;
 	createdAt: Date;
+	/** Its detailed shops' types, in order (for the families' emblems). */
+	shopTypes: ShopType[];
 	/** How much of it the party has seen. */
 	progress: ReturnType<typeof townProgress>;
 	/** The party is here now. */
@@ -291,7 +285,9 @@ export async function listTowns(
 			origin: true,
 			createdAt: true,
 			shops: {
+				orderBy: { position: 'asc' },
 				select: {
+					type: true,
 					keepers: {
 						where: { replacedAt: null },
 						select: { id: true, rumours: { where: { replacedAt: null }, select: { id: true } } }
@@ -325,6 +321,7 @@ export async function listTowns(
 				population: t.population,
 				fromBook: t.origin === 'book',
 				createdAt: t.createdAt,
+				shopTypes: t.shops.map((s) => s.type as ShopType),
 				progress: {
 					shops: t.shops.length,
 					visited: keepers.filter((k) => met.has(k.id)).length,
@@ -692,6 +689,8 @@ export async function applyTownOp(
 	op: TownOp
 ): Promise<TownPage> {
 	return db.$transaction(async (tx) => {
+		// One change to a town at a time: a second one waits here, then sees the first's result.
+		await tx.$queryRaw`SELECT id FROM "Town" WHERE id = ${townId}::uuid FOR UPDATE`;
 		const loaded = await loadTown(tx, campaign.id, townId, partyId);
 		const context = await campaignContext(tx, campaign, { exceptTownId: townId });
 		const result = change(op, loaded.view, context);

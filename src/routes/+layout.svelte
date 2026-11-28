@@ -1,5 +1,6 @@
 <script lang="ts">
 	import '../app.css';
+	import { goto } from '$app/navigation';
 	import { asset, resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { campaigns } from '#lib/stores/campaigns.svelte.ts';
@@ -21,14 +22,61 @@
 		else delete root.dataset.theme;
 	});
 
-	const links = [
-		{ href: resolve('/'), label: 'Generate', match: '/' },
-		{ href: resolve('/towns'), label: 'Saved towns', match: '/towns' },
-		{ href: resolve('/party'), label: 'Party', match: '/party' },
-		{ href: resolve('/families'), label: 'Families', match: '/families' },
-		{ href: resolve('/rumors'), label: 'Rumors', match: '/rumors' },
-		{ href: resolve('/campaigns'), label: 'Campaigns', match: '/campaigns' }
-	];
+	/** Signed in, the pages are the current campaign's; signed out, this browser's. */
+	const campaignId = $derived(data.user ? data.campaignId : null);
+
+	const links = $derived(
+		campaignId
+			? [
+					{ href: resolve('/'), label: 'Generate', match: '/' },
+					{
+						href: `/c/${campaignId}/towns`,
+						label: 'Saved towns',
+						match: '/c/[campaignId=uuid]/towns'
+					},
+					{ href: `/c/${campaignId}/party`, label: 'Party', match: '/c/[campaignId=uuid]/party' },
+					{
+						href: `/c/${campaignId}/families`,
+						label: 'Families',
+						match: '/c/[campaignId=uuid]/families'
+					},
+					{
+						href: `/c/${campaignId}/rumors`,
+						label: 'Rumors',
+						match: '/c/[campaignId=uuid]/rumors'
+					},
+					{
+						href: `/c/${campaignId}/settings`,
+						label: 'Campaign',
+						match: '/c/[campaignId=uuid]/settings'
+					}
+				]
+			: [
+					{ href: resolve('/'), label: 'Generate', match: '/' },
+					{ href: resolve('/towns'), label: 'Saved towns', match: '/towns' },
+					{ href: resolve('/party'), label: 'Party', match: '/party' },
+					{ href: resolve('/families'), label: 'Families', match: '/families' },
+					{ href: resolve('/rumors'), label: 'Rumors', match: '/rumors' },
+					{ href: resolve('/campaigns'), label: 'Campaigns', match: '/campaigns' }
+				]
+	);
+
+	function current(match: string) {
+		const id = page.route.id ?? '';
+		return match === '/' ? id === '/' : id === match || id.startsWith(`${match}/`);
+	}
+
+	/** Switches campaign, staying on the same kind of page (a town's page goes to the list). */
+	function switchCampaign(id: string) {
+		const route = page.route.id ?? '';
+		if (route.startsWith('/c/[campaignId=uuid]/')) {
+			const section = route.split('/')[3];
+			goto(`/c/${id}/${section}`);
+		} else {
+			// Makes it the current campaign, then comes back here.
+			goto(`/c/${id}?next=${encodeURIComponent(page.url.pathname + page.url.search)}`);
+		}
+	}
 </script>
 
 <svelte:head>
@@ -44,7 +92,7 @@
 		</a>
 		<nav aria-label="Main">
 			{#each links as link (link.href)}
-				<a href={link.href} aria-current={page.route.id === link.match ? 'page' : undefined}>
+				<a href={link.href} aria-current={current(link.match) ? 'page' : undefined}>
 					{link.label}
 				</a>
 			{/each}
@@ -52,15 +100,27 @@
 		<div class="tools">
 			<label class="campaign">
 				<span class="visually-hidden">Campaign</span>
-				<select
-					value={campaigns.active.id}
-					onchange={(e) => campaigns.select(e.currentTarget.value)}
-					title="Towns, families and used content belong to the campaign"
-				>
-					{#each campaigns.list as c (c.id)}
-						<option value={c.id}>{c.name}</option>
-					{/each}
-				</select>
+				{#if campaignId}
+					<select
+						value={campaignId}
+						onchange={(e) => switchCampaign(e.currentTarget.value)}
+						title="Towns, families and used content belong to the campaign"
+					>
+						{#each data.campaigns as c (c.id)}
+							<option value={c.id}>{c.name}</option>
+						{/each}
+					</select>
+				{:else}
+					<select
+						value={campaigns.active.id}
+						onchange={(e) => campaigns.select(e.currentTarget.value)}
+						title="Towns, families and used content belong to the campaign"
+					>
+						{#each campaigns.list as c (c.id)}
+							<option value={c.id}>{c.name}</option>
+						{/each}
+					</select>
+				{/if}
 			</label>
 			<button
 				class="theme-toggle"

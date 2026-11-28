@@ -1,14 +1,25 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { campaigns } from '#lib/stores/campaigns.svelte.ts';
+	import type { MustHave } from '#lib/types.ts';
 
 	/**
 	 * A one-line notice that the campaign has town minimums, which opens a
-	 * popup listing them. Shows nothing when the campaign has none.
+	 * popup listing them. Shows nothing when the campaign has none. Pass the
+	 * campaign's list for a campaign in an account; otherwise it's the browser's
+	 * active campaign.
 	 */
+	let {
+		mustHaves,
+		campaignName,
+		href
+	}: { mustHaves?: MustHave[]; campaignName?: string; href?: string } = $props();
+
 	const uid = $props.id();
 	const popupId = `town-minimums-${uid}`;
-	const list = $derived(campaigns.active.mustHaves ?? []);
+	const list = $derived(mustHaves ?? campaigns.active.mustHaves ?? []);
+	const name = $derived(campaignName ?? campaigns.active.name);
+	const changeHref = $derived(href ?? `${resolve('/campaigns')}#town-minimums`);
 </script>
 
 {#if list.length}
@@ -21,7 +32,7 @@
 	<div class="popup" id={popupId} popover="auto" aria-labelledby="{popupId}-title">
 		<h2 id="{popupId}-title">Town minimums</h2>
 		<p>
-			Every town in {campaigns.active.name} keeps these somewhere, even one too small to sell them:
+			Every town in {name} keeps these somewhere, even one too small to sell them:
 		</p>
 		<ul>
 			{#each list as item (item.name)}
@@ -33,7 +44,7 @@
 			where the town is too small to stock them. On the shop they're marked "kept in the back".
 		</p>
 		<div class="actions">
-			<a class="btn small" href="{resolve('/campaigns')}#town-minimums">Change them</a>
+			<a class="btn small" href={changeHref}>Change them</a>
 			<button class="btn small" type="button" popovertarget={popupId} popovertargetaction="hide">
 				Close
 			</button>
