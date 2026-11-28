@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -13,14 +14,25 @@
 		form && 'message' in form ? form.message : data.problem && PROBLEMS[data.problem]
 	);
 	let busy = $state(false);
+
+	/*
+	 * Signing in and creating an account are separate forms, not two buttons
+	 * on one: password managers decide what to offer from the password field's
+	 * autocomplete (`current-password` to fill a saved login, `new-password`
+	 * to suggest and save a new one), so one field can't serve both.
+	 */
+	const signup = $derived(page.url.searchParams.get('mode') === 'signup');
+	const next = $derived(page.url.searchParams.get('next'));
+	/** A query that keeps `?next=`, so signing in returns to the page that asked for it. */
+	const keep = (query: string) => (next ? `${query}&next=${encodeURIComponent(next)}` : query);
 </script>
 
 <svelte:head>
-	<title>Sign in · Wares & Whispers</title>
+	<title>{signup ? 'Create an account' : 'Sign in'} · Wares & Whispers</title>
 </svelte:head>
 
 <header class="head">
-	<h1>Sign in</h1>
+	<h1>{signup ? 'Create an account' : 'Sign in'}</h1>
 	<p class="muted">
 		Save your campaigns, towns and parties to your account and pick them up on any device. You don't
 		need one to generate towns.
@@ -54,7 +66,7 @@
 
 		{#if data.providers.length}
 			<!-- A plain form: it leaves for Discord or Google, so no client-side enhancement. -->
-			<form method="POST" action="?/oauth" class="providers">
+			<form method="POST" action={keep('?/oauth')} class="providers">
 				{#each data.providers as provider (provider.id)}
 					<button class="btn" name="provider" value={provider.id}>
 						Continue with {provider.label}
@@ -65,42 +77,55 @@
 			<p class="or"><span>or with email</span></p>
 		{/if}
 
-		<form
-			method="POST"
-			action="?/signin"
-			use:enhance={() => {
-				busy = true;
-				return async ({ update }) => {
-					await update({ reset: false });
-					busy = false;
-				};
-			}}
-		>
-			<label>
-				<span>Email</span>
-				<input
-					name="email"
-					type="email"
-					autocomplete="email"
-					required
-					value={form && 'email' in form ? form.email : ''}
-				/>
-			</label>
-			<label>
-				<span>Password</span>
-				<input
-					name="password"
-					type="password"
-					autocomplete="current-password"
-					required
-					minlength="6"
-				/>
-			</label>
-			<div class="actions">
-				<button class="btn primary" disabled={busy}>Sign in</button>
-				<button class="btn" formaction="?/signup" disabled={busy}>Create account</button>
-			</div>
-		</form>
+		{#key signup}
+			<form
+				method="POST"
+				action={keep(signup ? '?/signup' : '?/signin')}
+				use:enhance={() => {
+					busy = true;
+					return async ({ update }) => {
+						await update({ reset: false });
+						busy = false;
+					};
+				}}
+			>
+				<label>
+					<span>Email</span>
+					<input
+						name="email"
+						type="email"
+						autocomplete="username"
+						required
+						value={form && 'email' in form ? form.email : ''}
+					/>
+				</label>
+				<label>
+					<span>Password</span>
+					<input
+						name="password"
+						type="password"
+						autocomplete={signup ? 'new-password' : 'current-password'}
+						required
+						minlength="6"
+					/>
+				</label>
+				{#if signup}
+					<p class="muted hint">At least 6 characters. We'll email you a link to confirm.</p>
+				{/if}
+				<div class="actions">
+					<button class="btn primary" disabled={busy}>
+						{signup ? 'Create account' : 'Sign in'}
+					</button>
+				</div>
+			</form>
+			<p class="switch">
+				{#if signup}
+					Have an account? <a href={keep('?mode=signin')}>Sign in</a>
+				{:else}
+					New here? <a href={keep('?mode=signup')}>Create an account</a>
+				{/if}
+			</p>
+		{/key}
 	</section>
 {/if}
 
@@ -130,6 +155,14 @@
 	}
 	label span {
 		font-weight: 600;
+		font-size: 0.92rem;
+	}
+	.hint {
+		margin: 0;
+		font-size: 0.88rem;
+	}
+	.switch {
+		margin: 0;
 		font-size: 0.92rem;
 	}
 	.actions {
