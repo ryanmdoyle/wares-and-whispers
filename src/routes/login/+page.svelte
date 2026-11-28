@@ -52,16 +52,18 @@
 			<p class="problem" role="alert">{message}</p>
 		{/if}
 
-		<!-- A plain form: it leaves for Discord or Google, so no client-side enhancement. -->
-		<form method="POST" action="?/oauth" class="providers">
-			{#each data.providers as provider (provider.id)}
-				<button class="btn" name="provider" value={provider.id}>
-					Continue with {provider.label}
-				</button>
-			{/each}
-		</form>
+		{#if data.providers.length}
+			<!-- A plain form: it leaves for Discord or Google, so no client-side enhancement. -->
+			<form method="POST" action="?/oauth" class="providers">
+				{#each data.providers as provider (provider.id)}
+					<button class="btn" name="provider" value={provider.id}>
+						Continue with {provider.label}
+					</button>
+				{/each}
+			</form>
 
-		<p class="or"><span>or with email</span></p>
+			<p class="or"><span>or with email</span></p>
+		{/if}
 
 		<form
 			method="POST"

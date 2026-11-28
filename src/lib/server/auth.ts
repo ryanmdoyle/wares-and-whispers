@@ -4,10 +4,10 @@ export const PROVIDERS = [
 	{ id: 'google', label: 'Google' }
 ] as const;
 
-export type Provider = (typeof PROVIDERS)[number]['id'];
-
-export function isProvider(value: unknown): value is Provider {
-	return PROVIDERS.some((p) => p.id === value);
+/** The services a setting like `"discord, google"` names, in the usual order. None when unset. */
+export function offeredProviders(setting: string | undefined) {
+	const named = new Set((setting ?? '').split(',').map((s) => s.trim().toLowerCase()));
+	return PROVIDERS.filter((p) => named.has(p.id));
 }
 
 /** Where to go after signing in: only ever a page on this site. */

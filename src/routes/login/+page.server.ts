@@ -1,7 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { dev } from '$app/env';
+import { SIGN_IN_PROVIDERS } from '$app/env/private';
 import { PUBLIC_SUPABASE_URL } from '$app/env/public';
-import { isProvider, PROVIDERS, safeNext } from '#lib/server/auth.ts';
+import { offeredProviders, safeNext } from '#lib/server/auth.ts';
 import { ensureProfile } from '#lib/server/profiles.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -9,13 +10,16 @@ export const prerender = false;
 
 const NOT_CONFIGURED = "Signing in isn't set up on this server yet.";
 
+/** Discord, Google: only the ones this server is set up for (`SIGN_IN_PROVIDERS`). */
+const offered = offeredProviders(SIGN_IN_PROVIDERS);
+
 export const load: PageServerLoad = ({ locals, url }) => {
 	if (locals.user) redirect(303, safeNext(url.searchParams.get('next')));
 	return {
 		configured: Boolean(locals.supabase),
 		/** `npm run dev` only: sign in as a local test DM without Supabase. */
 		devSignIn: dev,
-		providers: PROVIDERS.map((p) => ({ ...p })),
+		providers: offered.map((p) => ({ ...p })),
 		problem: url.searchParams.get('error')
 	};
 };
@@ -60,12 +64,13 @@ export const actions = {
 	oauth: async ({ request, locals, url }) => {
 		if (!locals.supabase) return fail(503, { message: NOT_CONFIGURED });
 		const provider = (await request.formData()).get('provider');
-		if (!isProvider(provider)) return fail(400, { message: 'Pick a way to sign in.' });
+		const chosen = offered.find((p) => p.id === provider);
+		if (!chosen) return fail(400, { message: 'Pick a way to sign in.' });
 
 		const back = new URL('/auth/callback', url.origin);
 		back.searchParams.set('next', safeNext(url.searchParams.get('next')));
 		const { data, error } = await locals.supabase.auth.signInWithOAuth({
-			provider,
+			provider: chosen.id,
 			options: { redirectTo: back.href }
 		});
 		if (error || !data.url) return fail(400, { message: error?.message ?? 'That didn’t work.' });

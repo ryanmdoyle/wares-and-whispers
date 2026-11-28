@@ -12,7 +12,7 @@ here touches the live site until the branch is merged at cutover.
 | Question     | Decision                                                                                                            |
 | ------------ | ------------------------------------------------------------------------------------------------------------------- |
 | Framework    | Keep SvelteKit + Svelte 5                                                                                           |
-| Auth         | Supabase Auth: email/password, plus Discord and Google                                                              |
+| Auth         | Supabase Auth: email/password (Discord, Google optional)                                                            |
 | Database     | Supabase Postgres, accessed only from the server with Prisma                                                        |
 | Hosting      | Vercel Hobby (free). Cloudflare Workers Paid ($5) also works: `DEPLOY_TARGET=cloudflare`. Why: [COSTS.md](COSTS.md) |
 | Live updates | Supabase Realtime **broadcast** (a "something changed" ping; no data in it)                                         |
@@ -106,9 +106,12 @@ Postgres.
 
 1. Create a project. From **Project Settings → API** take the project URL and the publishable
    (anon) key. From **Connect** take the **session pooler** and **direct** connection strings.
-2. **Authentication → Sign In / Providers:** email on. Add Discord (discord.com/developers →
-   OAuth2) and Google (Google Cloud console → OAuth client). Each provider's callback URL is
-   `https://<project>.supabase.co/auth/v1/callback`.
+2. **Authentication → Sign In / Providers:** email on. That's all the app needs. Discord and
+   Google are optional, for later: create an app at discord.com/developers (OAuth2 page) or an
+   OAuth client in the Google Cloud console, give it the callback URL Supabase shows
+   (`https://<project>.supabase.co/auth/v1/callback`), paste its client ID and secret into
+   Supabase, then set `SIGN_IN_PROVIDERS` (e.g. `discord,google`) on the server so the sign-in
+   page offers them. Leave "Allow users without an email" off.
 3. **Authentication → URL Configuration:** Site URL is the app's address. Redirect URLs:
    `http://localhost:5173/**`, `https://*.vercel.app/**` (or the exact preview URL) and the final
    domain with `/**`.
@@ -131,7 +134,8 @@ Postgres.
 2. **Region:** the app runs in one region, `iad1` (Washington, D.C.) unless you set
    `VERCEL_REGION`. Pick the Vercel region nearest your Supabase project's region.
 3. **Environment variables:** `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and
-   `DATABASE_URL` = Supabase's **transaction pooler** string (port 6543).
+   `DATABASE_URL` = Supabase's **transaction pooler** string (port 6543). Later, if you switch
+   on Discord or Google: `SIGN_IN_PROVIDERS`.
 4. **Keep-alive:** `vercel.json` already schedules a daily visit to `/api/health`, which keeps
    the free Supabase project from pausing after a week without use. Nothing to set up.
 5. **Your own address (optional):** Settings → Domains → add e.g. `wares.yourdomain.com`, then

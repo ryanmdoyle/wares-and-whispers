@@ -15,7 +15,7 @@ them.
 | ------------ | ------------------------------------------------- | ----- | ---- |
 | App          | Vercel                                            | Hobby | $0   |
 | Database     | Supabase Postgres                                 | Free  | $0   |
-| Sign-in      | Supabase Auth (+ Discord/Google)                  | Free  | $0   |
+| Sign-in      | Supabase Auth (email; Discord/Google optional)    | Free  | $0   |
 | Live updates | Supabase Realtime                                 | Free  | $0   |
 | Email        | Resend (sign-up and reset emails)                 | Free  | $0   |
 | Address      | A subdomain of your own domain, or `*.vercel.app` | n/a   | $0   |
