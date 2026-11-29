@@ -38,8 +38,9 @@ Built on the `claude/app-architecture-schema-n851fx` branch and cut over on 29 N
 
 **Next**
 
-Cut over: `main` has everything, and once Vercel's production branch is `main` (7.3), pushing to
-`main` deploys. After that, the ideas under "Later" are what's next.
+Cut over: Vercel deploys `main` to `waresandwhispers.com`, and the first production deploy from
+`main` went out on 29 November 2026. Other branches get preview deployments. The ideas under
+"Later" are what's next.
 
 ## Decisions
 
@@ -292,7 +293,7 @@ Postgres.
 - [x] 🤖 7.1 README and this plan updated; the GitHub Pages workflow replaced by checks only
       (type-check, unit tests, formatting)
 - ~~7.2 A banner on the old site pointing to the new one~~ Not needed: the old site was a day old.
-- [ ] 🧑 7.3 Vercel's production branch switched to `main` (the domain is already on Vercel)
+- [x] 🧑 7.3 Vercel's production branch switched to `main` (the domain is already on Vercel)
 - [x] 🤖 7.4 `main` brought up to this branch (a fast-forward: `main` had nothing new)
 
 ### Later
