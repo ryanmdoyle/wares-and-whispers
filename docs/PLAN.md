@@ -30,11 +30,12 @@ here touches the live site until the branch is merged at cutover.
 - **Email sender:** Resend, chosen over SendGrid because it stays free (3,000 emails a month,
   100 a day; SendGrid has had no free plan since 2025).
 
+- **Migrations deploy themselves:** `DIRECT_URL` is set in Vercel, and the player-link migration
+  went out through a production build on its own.
+
 **Next**
 
-1. **`DIRECT_URL` in Vercel** (step 3 of "Setting up Vercel"), so production builds can apply
-   migrations. Until it's set, production builds stop before going live.
-2. **Supabase emails:** the two email templates and Resend as the sender (steps 4 and 5 of
+1. **Supabase emails:** the two email templates and Resend as the sender (steps 4 and 5 of
    "Setting up Supabase"), if they're not done yet.
 
 ## Decisions
