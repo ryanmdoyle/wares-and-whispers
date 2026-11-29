@@ -3,9 +3,8 @@
 The plan for moving Wares & Whispers from a static, browser-only app to a hosted app with
 accounts, a database, multiple parties per campaign and a player view.
 
-All of this work happens on the `claude/app-architecture-schema-n851fx` branch. `main` keeps
-deploying the current static site to GitHub Pages (the workflow only runs on `main`), so nothing
-here touches the live site until the branch is merged at cutover.
+Built on the `claude/app-architecture-schema-n851fx` branch and cut over on 29 November 2026:
+`main` now deploys to Vercel at `waresandwhispers.com`, and the GitHub Pages site is retired.
 
 ## Where things stand (28 November 2026)
 
@@ -39,12 +38,8 @@ here touches the live site until the branch is merged at cutover.
 
 **Next**
 
-Setup is done. What's left is the cutover (Phase 7), whenever you're ready: until then `main`
-keeps deploying the old static site to GitHub Pages, and the new app lives on this branch.
-
-1. 🤖 Docs updated for the new app and the GitHub Pages workflow removed (7.1), plus a banner on
-   the old site pointing to `waresandwhispers.com`, with how to Export and Import (7.2).
-2. 🧑 Switch Vercel's production branch to `main` (7.3) and merge this branch (7.4).
+Cut over: `main` has everything, and once Vercel's production branch is `main` (7.3), pushing to
+`main` deploys. After that, the ideas under "Later" are what's next.
 
 ## Decisions
 
@@ -185,11 +180,10 @@ Postgres.
 
 1. **Project:** vercel.com → Add New → Project → import this repo (the Hobby plan is free).
    Framework: SvelteKit (detected). Build command `npm run build`. The first deploy builds
-   `main`, the old static site; ignore it. Then set the production branch to
-   `claude/app-architecture-schema-n851fx` (Settings → Environments → Production → Branch
-   Tracking; older dashboards have it under Settings → Git) and redeploy. Switch it to `main` at
-   cutover. A fresh clone installs and builds with no settings at all (`npm ci` generates the
-   Prisma client), so a failed build means something else.
+   `main`, which is the production branch (Settings → Environments → Production → Branch
+   Tracking; older dashboards have it under Settings → Git). A fresh clone installs and builds
+   with no settings at all (`npm ci` generates the Prisma client), so a failed build means
+   something else.
 2. **Region:** nothing to set. The app runs in one region, Portland (`pdx1`), beside the
    Supabase project in us-west-2 (`vite.config.ts`). If the database ever moves, set
    `FUNCTION_REGION` to the Vercel region beside it.
@@ -295,11 +289,11 @@ Postgres.
 
 ### Phase 7: Cutover
 
-- [ ] 🤖 7.1 README, CONTENT.md and this plan updated; GitHub Pages workflow removed
-- [ ] 🤖 7.2 A last update to the old site: a banner pointing to the new one, with steps to
-      Export and Import
+- [x] 🤖 7.1 README and this plan updated; the GitHub Pages workflow replaced by checks only
+      (type-check, unit tests, formatting)
+- ~~7.2 A banner on the old site pointing to the new one~~ Not needed: the old site was a day old.
 - [ ] 🧑 7.3 Vercel's production branch switched to `main` (the domain is already on Vercel)
-- [ ] 🧑 7.4 Merge the branch into `main`
+- [x] 🤖 7.4 `main` brought up to this branch (a fast-forward: `main` had nothing new)
 
 ### Later
 

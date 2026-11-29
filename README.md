@@ -1,6 +1,7 @@
 # Wares & Whispers
 
-A settlement and shopkeeper generator for tabletop RPGs (built with D&D 5e in mind).
+A settlement and shopkeeper generator for tabletop RPGs (built with D&D 5e in mind). Live at
+[waresandwhispers.com](https://waresandwhispers.com).
 
 - **Realistic sizes.** Eight settlement sizes from thorp (20–80 people) to metropolis (25,000+),
   based on the ranges in S. John Ross's _Medieval Demographics Made Easy_. The number of each kind
@@ -49,9 +50,10 @@ A settlement and shopkeeper generator for tabletop RPGs (built with D&D 5e in mi
   only from certain shop types, and the page shows who has each one and which the party has heard.
 - **Campaigns.** Each campaign has its own saved towns and families, and avoids reusing town names,
   shopkeepers, quirks and rumors from its saved towns until nothing fresh is left.
-- **Saved towns.** Save towns in your browser, reroll individual shops, keep DM notes, and see which
-  relatives of a shopkeeper the party has already met in this campaign ("Kin the party has met:
-  Brunna (Oakford, negative)"). Export/import a JSON backup (all campaigns) to move between devices.
+- **Saved towns.** Signed in, towns save to your account and open on any device; signed out, they
+  save in your browser, and a JSON backup from there imports into an account. Reroll individual
+  shops, keep DM notes, and see which relatives of a shopkeeper the party has already met in this
+  campaign ("Kin the party has met: Brunna (Oakford, negative)").
 - **Track the party.** Mark which shops the party has actually visited, which rumors they were
   told, and whether they left on positive, neutral or negative terms with each keeper, and keep a
   note on any keeper. Doing any of this saves the town. The towns list shows how much of each town
@@ -73,19 +75,23 @@ A settlement and shopkeeper generator for tabletop RPGs (built with D&D 5e in mi
   from Magda in Oakford. Several pages. Mostly about you."). Standing changes prices (10% off for
   friends, 20% more for enemies; can be turned off per campaign), and keepers who promise regulars
   a discount actually give it.
+- **Player links.** Each party gets a link the players open on their phones, no account needed:
+  where they are, the towns and shops they know at their prices, rumors they've heard, orders and
+  purchases. It updates live as you mark things, and stays open 12 hours at a time, so you reopen
+  it each session.
 - **Player view.** One click hides rumors, quirks, bargaining, notes and the DM's buttons, leaving
   shop names, keepers, stock and prices to show the players at the table or print as a handout.
-- **Print-friendly**, mobile-friendly, light and dark mode. No server and no account needed.
+- **Print-friendly**, mobile-friendly, light and dark mode. No account needed to generate towns.
 
 Item names and prices come from the D&D 5e SRD 5.1 (CC-BY-4.0), plus a few homebrew items marked as
 such.
 
 ## Development
 
-> This branch is moving the app to Vercel (free Hobby plan) with Supabase for accounts, the
-> database and live updates. [docs/PLAN.md](docs/PLAN.md) has the plan, the setup steps and how
-> to run it locally; [docs/COSTS.md](docs/COSTS.md) has what it costs (nothing, so far). The
-> deploy notes below are for the current static site on `main`.
+SvelteKit on Vercel (free Hobby plan), with Supabase for accounts, the Postgres database (through
+Prisma) and live updates. [docs/PLAN.md](docs/PLAN.md) has how it's built, the setup steps for
+Supabase and Vercel, and how to run it locally; [docs/COSTS.md](docs/COSTS.md) has what it costs
+(nothing, so far).
 
 ```sh
 npm install
@@ -93,6 +99,7 @@ npm run dev              # start the dev server
 npm test                 # unit tests (Vitest)
 npm run test:db          # database tests (needs TEST_DATABASE_URL)
 npm run check            # type-check
+npm run lint             # formatting
 npm run build            # build for Vercel
 npm run build:cloudflare # or for Cloudflare Workers
 npm run db:migrate       # apply database migrations (needs DIRECT_URL; Vercel production builds do it themselves)
@@ -100,24 +107,19 @@ npm run db:migrate       # apply database migrations (needs DIRECT_URL; Vercel p
 
 ## Deploying
 
-### GitHub Pages (set up in this repo)
+Vercel deploys `main` to [waresandwhispers.com](https://waresandwhispers.com) on every push.
 
-`.github/workflows/deploy.yml` type-checks, tests, builds and publishes the site on every push to
-`main` (or when run by hand from the Actions tab).
+- **Database changes deploy themselves.** A production build applies new Prisma migrations before
+  going live (`scripts/migrate-on-deploy.mjs`, using `DIRECT_URL`). If it can't, the build stops
+  and the previous deployment keeps serving.
+- **Other branches get preview deployments.** They share the production database, so they don't
+  migrate: a branch with a new migration errors in preview until it's merged.
+- **Checks:** `.github/workflows/checks.yml` type-checks, runs the unit tests and checks formatting
+  on pushes to `main` and on pull requests.
 
-1. In the repo on GitHub: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-2. Merge to `main` (or run the "Deploy to GitHub Pages" workflow manually).
-3. The site appears at `https://<your-user>.github.io/<repo-name>/`.
-
-The workflow sets `BASE_PATH=/<repo name>` because GitHub Pages serves the site from a sub-folder.
-
-### Cloudflare Pages (alternative)
-
-Connect the repo in Cloudflare Pages with:
-
-- Build command: `npm run build`
-- Build output directory: `build`
-- No `BASE_PATH` needed (the site is served from the root).
+Setting it up from scratch (Supabase, Vercel, environment variables, email) is in
+[docs/PLAN.md](docs/PLAN.md), as is running it on Cloudflare Workers instead
+(`DEPLOY_TARGET=cloudflare`, on the $5 Workers Paid plan).
 
 ## Where things live
 
@@ -131,7 +133,9 @@ Connect the repo in Cloudflare Pages with:
 | `src/lib/data/rumours.ts`    | Rumor tables for each family                    |
 | `src/lib/generator.ts`       | Builds a settlement from a seed                 |
 | `src/lib/content/`           | Versioned tables, content keys, golden tests    |
-| `src/lib/stores/*.svelte.ts` | Campaigns, saved towns, families (localStorage) |
+| `src/lib/stores/*.svelte.ts` | Signed-out campaigns and towns (localStorage)   |
+| `src/lib/server/`            | Accounts, campaigns, towns, player links        |
+| `prisma/`                    | Database schema and migrations                  |
 | `src/lib/tracking.ts`        | What the party did: visits, standing, purchases |
 | `src/lib/party.ts`           | Campaign-wide summaries for the Party page      |
 | `src/routes/`                | Pages: generate, towns, families, campaigns     |
