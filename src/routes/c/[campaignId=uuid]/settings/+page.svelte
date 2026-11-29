@@ -70,8 +70,77 @@
 
 <header class="head">
 	<h1>{data.campaign.name}</h1>
-	<p class="muted">The campaign's settings, its parties and the items every town keeps.</p>
+	<p class="muted">
+		Player links, the campaign's settings, its parties and the items every town keeps.
+	</p>
 </header>
+
+<section class="card block" id="player-links">
+	<h2>Player links</h2>
+	<p class="muted">A page for your players: a link they open on their phones, no account needed.</p>
+	<ul class="explain">
+		<li>
+			<strong>They see only what their party knows:</strong> towns they've been told about or been to,
+			shops they've visited (at their prices), rumors they've heard, their orders and purchases. Never
+			your notes, quirks, or whether a rumor is true.
+		</li>
+		<li><strong>It's live:</strong> visits, sales and rumors you mark show up within seconds.</li>
+		<li>
+			<strong>It's open for 12 hours at a time.</strong> Reopen it at the start of each session. It's
+			the same link, so players can bookmark it, and nobody can follow along between sessions.
+		</li>
+		<li>
+			<strong>New link</strong> replaces it, and the old one stops working.
+			<strong>Turn off</strong> ends it.
+		</li>
+	</ul>
+	{#each data.parties as party (party.id)}
+		<div class="link-row">
+			<h3>{party.name}</h3>
+			<div class="player-link">
+				{#if party.playerToken}
+					{@const url = `${origin}/play/${party.playerToken}`}
+					{@const open = isOpen(party.playerLinkClosesAt)}
+					<a href={url} target="_blank" rel="noopener">{url}</a>
+					<button class="btn small" type="button" onclick={() => copy(url, party.id)}>
+						{copied === party.id ? 'Copied!' : 'Copy'}
+					</button>
+					<span class="link-state" class:closed={!open}>
+						{open ? `Open until ${when(party.playerLinkClosesAt!)}` : 'Closed'}
+					</span>
+					<form method="POST" action="?/reopenPlayerLink" use:enhance>
+						<input type="hidden" name="partyId" value={party.id} />
+						<button
+							class="btn small"
+							class:primary={!open}
+							type="submit"
+							title="Open the same link for 12 hours from now"
+						>
+							{open ? 'Keep open 12 more hours' : 'Reopen for 12 hours'}
+						</button>
+					</form>
+					<form
+						method="POST"
+						action="?/newPlayerLink"
+						use:enhance={askFirst('Make a new link? The old one stops working.')}
+					>
+						<input type="hidden" name="partyId" value={party.id} />
+						<button class="btn small" type="submit">New link</button>
+					</form>
+					<form method="POST" action="?/closePlayerLink" use:enhance>
+						<input type="hidden" name="partyId" value={party.id} />
+						<button class="btn small" type="submit">Turn off</button>
+					</form>
+				{:else}
+					<form method="POST" action="?/newPlayerLink" use:enhance>
+						<input type="hidden" name="partyId" value={party.id} />
+						<button class="btn small" type="submit">Make a player link</button>
+					</form>
+				{/if}
+			</div>
+		</div>
+	{/each}
+</section>
 
 <section class="card block">
 	<h2>Settings</h2>
@@ -152,52 +221,6 @@
 						<button class="btn small danger" type="submit">Delete</button>
 					</form>
 				{/if}
-				<div class="player-link">
-					{#if party.playerToken}
-						{@const url = `${origin}/play/${party.playerToken}`}
-						{@const open = isOpen(party.playerLinkClosesAt)}
-						<span class="muted">Player link:</span>
-						<a href={url} target="_blank" rel="noopener">{url}</a>
-						<button class="btn small" type="button" onclick={() => copy(url, party.id)}>
-							{copied === party.id ? 'Copied!' : 'Copy'}
-						</button>
-						<span class="link-state" class:closed={!open}>
-							{open ? `Open until ${when(party.playerLinkClosesAt!)}` : 'Closed'}
-						</span>
-						<form method="POST" action="?/reopenPlayerLink" use:enhance>
-							<input type="hidden" name="partyId" value={party.id} />
-							<button
-								class="btn small"
-								class:primary={!open}
-								type="submit"
-								title="Open the same link for 12 hours from now"
-							>
-								{open ? 'Keep open 12 more hours' : 'Reopen for 12 hours'}
-							</button>
-						</form>
-						<form
-							method="POST"
-							action="?/newPlayerLink"
-							use:enhance={askFirst('Make a new link? The old one stops working.')}
-						>
-							<input type="hidden" name="partyId" value={party.id} />
-							<button class="btn small" type="submit">New link</button>
-						</form>
-						<form method="POST" action="?/closePlayerLink" use:enhance>
-							<input type="hidden" name="partyId" value={party.id} />
-							<button class="btn small" type="submit">Turn off</button>
-						</form>
-					{:else}
-						<form method="POST" action="?/newPlayerLink" use:enhance>
-							<input type="hidden" name="partyId" value={party.id} />
-							<button class="btn small" type="submit">Make a player link</button>
-						</form>
-						<span class="muted">
-							Players open it on their phones, no account needed, and see only what their party
-							knows. It stays open for 12 hours; reopen it at the start of each session.
-						</span>
-					{/if}
-				</div>
 			</li>
 		{/each}
 	</ul>
@@ -305,15 +328,26 @@
 	.add-party input {
 		width: min(100%, 18rem);
 	}
+	.explain {
+		margin: 0 0 1rem;
+		padding-left: 1.2rem;
+		display: grid;
+		gap: 0.35rem;
+		font-size: 0.92rem;
+	}
+	.link-row + .link-row {
+		margin-top: 1rem;
+	}
+	.link-row h3 {
+		margin: 0 0 0.4rem;
+		font-size: 1rem;
+	}
 	.player-link {
-		flex-basis: 100%;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.4rem 0.6rem;
 		font-size: 0.9rem;
-		padding-bottom: 0.5rem;
-		border-bottom: 1px dashed var(--line);
 	}
 	.player-link a {
 		overflow-wrap: anywhere;

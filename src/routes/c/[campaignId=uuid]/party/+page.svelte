@@ -84,6 +84,25 @@
 	const fullName = (familyId: FamilyRole, first: string, surname?: string) =>
 		keeperName({ firstName: first, surname }, families.get(familyId));
 	const ROLES = Object.keys(FAMILY_ROLE_LABELS) as FamilyRole[];
+
+	/** This party's player link, for the line under the heading. */
+	const link = $derived(data.parties.find((p) => p.id === data.party.id));
+	const linkOpen = $derived(
+		!!link?.playerToken &&
+			!!link.playerLinkClosesAt &&
+			Date.parse(link.playerLinkClosesAt) > Date.now()
+	);
+	/** "11:40 PM", or "Sun 11:40 AM" when it isn't today. */
+	const linkUntil = $derived.by(() => {
+		if (!linkOpen) return '';
+		const at = new Date(link!.playerLinkClosesAt!);
+		const today = at.toDateString() === new Date().toDateString();
+		return at.toLocaleString(undefined, {
+			...(today ? {} : { weekday: 'short' }),
+			hour: 'numeric',
+			minute: '2-digit'
+		});
+	});
 </script>
 
 <header class="head">
@@ -91,6 +110,18 @@
 	<p class="muted">
 		Everything the party has done in this campaign's saved towns: who they've met and how it went,
 		what they've heard, what they're waiting on, and where to find what they need.
+	</p>
+	<p class="player-link-note">
+		{#if linkOpen}
+			Player link open until {linkUntil} ·
+			<a href="{base}/settings#player-links">Copy or keep it open</a>
+		{:else if link?.playerToken}
+			Player link closed ·
+			<a href="{base}/settings#player-links">Reopen it for this session</a>
+		{:else}
+			Show the players their own page, live on their phones:
+			<a href="{base}/settings#player-links">make a player link</a>
+		{/if}
 	</p>
 </header>
 
@@ -305,6 +336,10 @@
 {/if}
 
 <style>
+	.player-link-note {
+		margin: 0.6rem 0 0;
+		font-size: 0.92rem;
+	}
 	.head {
 		margin-bottom: 1rem;
 	}
