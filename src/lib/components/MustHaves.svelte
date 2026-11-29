@@ -15,7 +15,8 @@
 		mustHaves,
 		onChange,
 		onStock,
-		lacking: lackingTowns
+		lacking: lackingTowns,
+		card = false
 	}: {
 		campaign?: Campaign;
 		mustHaves?: MustHave[];
@@ -25,6 +26,11 @@
 		onStock?: () => Promise<number>;
 		/** Saved towns that lack some. */
 		lacking?: { name: string }[];
+		/**
+		 * A card of its own (the campaign settings page), with the same heading as
+		 * the other cards, instead of a part of one (the browser's Campaigns page).
+		 */
+		card?: boolean;
 	} = $props();
 
 	const catalog = new Map(allCatalogItems().map((item) => [item.name.toLowerCase(), item]));
@@ -79,9 +85,10 @@
 
 <section
 	class="must-haves"
+	class:card
 	id={!campaign || campaign.id === campaigns.active.id ? 'town-minimums' : undefined}
 >
-	<h3>Town minimums</h3>
+	<svelte:element this={card ? 'h2' : 'h3'}>Town minimums</svelte:element>
 	<p class="muted intro">
 		Items every town in this campaign keeps somewhere, even one too small to sell them. A shop that
 		would sell it gets it, or else it's kept in the back of the general store, for a quarter more in
@@ -170,9 +177,13 @@
 </section>
 
 <style>
-	.must-haves {
+	.must-haves:not(.card) {
 		border-top: 1px solid var(--line);
 		padding-top: 0.6rem;
+	}
+	.must-haves.card {
+		padding: 1rem;
+		margin-bottom: 1rem;
 	}
 	h3 {
 		margin: 0 0 0.25rem;
