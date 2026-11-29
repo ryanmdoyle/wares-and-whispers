@@ -145,9 +145,9 @@
 			<TownMinimums />
 		</div>
 		<div class="io no-print">
-			<a class="btn" href={resolve('/towns/new')}>Town from a book</a>
+			<a class="btn add" href={resolve('/towns/new')}>Town from a book</a>
 			<button class="btn" type="button" onclick={exportAll}>Export backup</button>
-			<label class="btn">
+			<label class="btn add">
 				Import backup
 				<input
 					class="visually-hidden"

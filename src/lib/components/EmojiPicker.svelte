@@ -198,7 +198,7 @@
 	.change {
 		font-size: 0.85rem;
 		font-weight: 600;
-		color: var(--action);
+		color: var(--accent);
 	}
 	.panel {
 		position: absolute;
@@ -263,8 +263,8 @@
 		background: var(--surface-2);
 	}
 	.emoji.chosen {
-		border-color: var(--action);
-		background: color-mix(in srgb, var(--action) 14%, transparent);
+		border-color: var(--good);
+		background: color-mix(in srgb, var(--good) 14%, transparent);
 	}
 	.custom {
 		margin-top: 0.5rem;

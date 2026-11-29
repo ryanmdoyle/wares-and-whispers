@@ -87,7 +87,7 @@
 		}}
 	>
 		<input type="file" name="backup" accept="application/json,.json" required />
-		<button class="btn" type="submit" disabled={importing}>
+		<button class="btn add" type="submit" disabled={importing}>
 			{importing ? 'Importing…' : 'Import backup'}
 		</button>
 	</form>

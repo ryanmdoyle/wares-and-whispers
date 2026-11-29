@@ -404,7 +404,11 @@
 				<div class="buttons">
 					{#if campaignId}
 						{#if savedId}
-							<a class="btn" href="/c/{campaignId}/towns/{savedId}" title="Open it in Saved towns">
+							<a
+								class="btn on"
+								href="/c/{campaignId}/towns/{savedId}"
+								title="Open it in Saved towns"
+							>
 								★ Saved
 							</a>
 						{:else}

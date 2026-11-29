@@ -34,8 +34,8 @@
 		/>
 	</div>
 	<div class="io no-print">
-		<a class="btn" href="/">Generate a town</a>
-		<a class="btn" href="{base}/towns/new">Town from a book</a>
+		<a class="btn add" href="/">Generate a town</a>
+		<a class="btn add" href="{base}/towns/new">Town from a book</a>
 	</div>
 </header>
 

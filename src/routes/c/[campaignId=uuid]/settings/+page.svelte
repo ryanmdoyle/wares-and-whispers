@@ -163,7 +163,7 @@
 				<span class="visually-hidden">New party</span>
 				<input name="name" placeholder="A second party, e.g. The Tuesday group" maxlength="120" />
 			</label>
-			<button class="btn small" type="submit">Add party</button>
+			<button class="btn small add" type="submit">Add party</button>
 		</form>
 	</section>
 </div>
@@ -205,7 +205,7 @@
 						<input type="hidden" name="partyId" value={party.id} />
 						<button
 							class="btn small"
-							class:primary={!open}
+							class:add={!open}
 							type="submit"
 							title="Open the same link for 12 hours from now"
 						>
@@ -222,12 +222,12 @@
 					</form>
 					<form method="POST" action="?/closePlayerLink" use:enhance>
 						<input type="hidden" name="partyId" value={party.id} />
-						<button class="btn small" type="submit">Turn off</button>
+						<button class="btn small danger" type="submit">Turn off</button>
 					</form>
 				{:else}
 					<form method="POST" action="?/newPlayerLink" use:enhance>
 						<input type="hidden" name="partyId" value={party.id} />
-						<button class="btn small" type="submit">Make a player link</button>
+						<button class="btn small add" type="submit">Make a player link</button>
 					</form>
 				{/if}
 			</div>
@@ -372,11 +372,12 @@
 	.link-state.closed {
 		color: var(--muted);
 	}
+	/* The party being shown: on, so green like other on/off states. */
 	.badge {
 		font-size: 0.75rem;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
-		color: var(--accent);
+		color: var(--good);
 		font-weight: 700;
 	}
 	.danger-zone {

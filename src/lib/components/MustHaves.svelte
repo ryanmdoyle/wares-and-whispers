@@ -148,7 +148,7 @@
 				<input type="number" min="0" step="any" bind:value={price} required />
 			</label>
 		{/if}
-		<button class="btn small" type="submit" disabled={!name.trim()}>Add</button>
+		<button class="btn small add" type="submit" disabled={!name.trim()}>Add</button>
 		<datalist id={datalistId}>
 			{#each catalog.values() as item (item.name)}
 				<option value={item.name}></option>
@@ -161,7 +161,7 @@
 
 	{#if lacking.length}
 		<p class="stock-saved">
-			<button class="btn small" type="button" onclick={stockSaved}>
+			<button class="btn small add" type="button" onclick={stockSaved}>
 				Add to {lacking.length} saved {lacking.length === 1 ? 'town' : 'towns'}
 			</button>
 			<span class="muted">

@@ -171,7 +171,7 @@
 				{/each}
 				<div class="wide">
 					<button
-						class="btn small"
+						class="btn small danger"
 						type="button"
 						onclick={() =>
 							confirm(`Reset ${family.groupName} to the defaults?`) && reset(family.id)}

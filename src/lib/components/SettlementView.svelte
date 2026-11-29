@@ -213,7 +213,7 @@
 						aria-label="Shop name"
 						autocomplete="off"
 					/>
-					<button class="btn small" type="submit">Add shop</button>
+					<button class="btn small add" type="submit">Add shop</button>
 				</form>
 			{/if}
 		</div>
@@ -245,7 +245,7 @@
 		{#if missing.length}
 			<div class="shops-bar no-print">
 				<button
-					class="btn small"
+					class="btn small add"
 					type="button"
 					onclick={() => act({ op: 'stockMustHaves' }, () => stockMustHaves(settlement, mustHaves))}
 				>

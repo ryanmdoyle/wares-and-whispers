@@ -9,7 +9,7 @@
 	--line: light-dark(#d9c8a6, #4b3e31);
 	--accent: light-dark(#8a3f1c, #e0a064);
 	--accent-ink: light-dark(#fffaf0, #14100c);
-	/* Third color (verdigris), used only for things you can click. */
+	/* Verdigris. Buttons no longer use it (see .btn); only the local-development notice does. */
 	--action: light-dark(#2f6b68, #6cbfb3);
 	--focus: light-dark(#c26a1b, #f0b77a);
 	--danger: light-dark(#a3301f, #f08a78);
@@ -113,20 +113,29 @@ select {
 	outline-offset: 2px;
 }
 
+/*
+ * Buttons: color says what a button does, or whether it's on.
+ *   neutral (the default)   everyday: move around, print, copy, edit
+ *   .add                    adds something to the campaign: green
+ *   [aria-pressed='true'], .on   an on/off button that's on: green (off is neutral)
+ *   .danger                 removes or ends something: red
+ *   .primary                the one main action on a page: filled
+ */
 .btn {
+	--tone: var(--muted);
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: 0.4rem;
 	min-height: 2.5rem;
 	padding: 0.45rem 0.95rem;
-	border: 1px solid color-mix(in srgb, var(--action) 55%, transparent);
-	background: color-mix(in srgb, var(--action) 10%, var(--surface));
+	border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent);
+	background: color-mix(in srgb, var(--tone) 10%, var(--surface));
 	/* Stamped: a solid edge underneath that the button presses into. */
-	box-shadow: 0 2px 0 color-mix(in srgb, var(--action) 45%, var(--line));
+	box-shadow: 0 2px 0 color-mix(in srgb, var(--tone) 45%, var(--line));
 	cursor: pointer;
 	text-decoration: none;
-	color: var(--action);
+	color: var(--ink);
 	font-weight: 600;
 	white-space: nowrap;
 	transition:
@@ -145,7 +154,14 @@ select {
 }
 
 .btn:hover {
-	background: color-mix(in srgb, var(--action) 18%, var(--surface));
+	background: color-mix(in srgb, var(--tone) 18%, var(--surface));
+}
+
+.btn.add,
+.btn.on,
+.btn[aria-pressed='true'] {
+	--tone: var(--good);
+	color: var(--good);
 }
 
 .btn.primary {
@@ -165,7 +181,8 @@ select {
 }
 
 .btn.danger {
-	--action: var(--danger);
+	--tone: var(--danger);
+	color: var(--danger);
 }
 
 .btn.small {

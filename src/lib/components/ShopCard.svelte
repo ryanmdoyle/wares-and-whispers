@@ -590,7 +590,7 @@
 						required={!suggested}
 					/>
 				</label>
-				<button class="btn small" type="submit" disabled={!newItem.trim()}>Add</button>
+				<button class="btn small add" type="submit" disabled={!newItem.trim()}>Add</button>
 				<datalist id="item-names-{shop.id}">
 					{#each allCatalogItems() as item (item.name)}
 						<option value={item.name}></option>
@@ -737,11 +737,6 @@
 	.link.danger {
 		color: var(--danger);
 		padding-left: 0;
-	}
-	.visit[aria-pressed='true'] {
-		color: var(--good);
-		border-color: var(--good);
-		background: color-mix(in srgb, var(--good) 10%, transparent);
 	}
 	.stamp {
 		margin-left: 0.4rem;
@@ -1205,7 +1200,7 @@
 		font-size: 0.85rem;
 		border: 1px solid var(--line);
 		background: var(--surface);
-		color: var(--action);
+		color: var(--ink);
 		cursor: pointer;
 		vertical-align: 1px;
 	}
