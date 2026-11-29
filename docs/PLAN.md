@@ -33,10 +33,18 @@ here touches the live site until the branch is merged at cutover.
 - **Migrations deploy themselves:** `DIRECT_URL` is set in Vercel, and the player-link migration
   went out through a production build on its own.
 
+- **Email:** sign-up confirmations and password resets go out through Resend from
+  `no-reply@waresandwhispers.com`, using the email templates in step 4 of "Setting up
+  Supabase". Both tested on the live site.
+
 **Next**
 
-1. **Supabase emails:** the two email templates and Resend as the sender (steps 4 and 5 of
-   "Setting up Supabase"), if they're not done yet.
+Setup is done. What's left is the cutover (Phase 7), whenever you're ready: until then `main`
+keeps deploying the old static site to GitHub Pages, and the new app lives on this branch.
+
+1. 🤖 Docs updated for the new app and the GitHub Pages workflow removed (7.1), plus a banner on
+   the old site pointing to `waresandwhispers.com`, with how to Export and Import (7.2).
+2. 🧑 Switch Vercel's production branch to `main` (7.3) and merge this branch (7.4).
 
 ## Decisions
 
@@ -115,7 +123,7 @@ Legend: 🧑 needs you (accounts, keys, clicks in a dashboard) · 🤖 code on t
 
 - [x] 🧑 3.1 Supabase project. Collect: project URL, publishable (anon) key, and the
       transaction pooler, session pooler and direct connection strings.
-- [ ] 🧑 3.2 Supabase Auth settings (details under "Setting up Supabase" below)
+- [x] 🧑 3.2 Supabase Auth settings (details under "Setting up Supabase" below)
 - [x] 🧑 3.3 Vercel project (details under "Setting up Vercel" below)
 - [x] 🧑 3.4 Run the first migration from your machine: `npm run db:migrate` (with `DIRECT_URL`
       in `.env`)
@@ -260,7 +268,7 @@ Postgres.
       quirks, bargaining, notes, untold rumours, rumour truth and unvisited shops never appear.
 - [x] 🤖 6.3 `/play/[token]`: where the party is, towns they know, shops they've visited with
       stock at _their_ prices, rumours heard, orders, purchases, "Where can we buy…?".
-- [ ] 🧑 6.4 Supabase Realtime: nothing to set up (step 7 of "Setting up Supabase")
+- [x] 🧑 6.4 Supabase Realtime: nothing to set up (step 7 of "Setting up Supabase")
 - [x] 🤖 6.5 Every change players could see sends a "changed" broadcast on the campaign's
       channel after responding (`src/lib/server/realtime.ts`), naming the town (or none, for
       changes across the campaign) and a sequence number, never what changed. Open player pages
@@ -290,7 +298,7 @@ Postgres.
 - [ ] 🤖 7.1 README, CONTENT.md and this plan updated; GitHub Pages workflow removed
 - [ ] 🤖 7.2 A last update to the old site: a banner pointing to the new one, with steps to
       Export and Import
-- [ ] 🧑 7.3 Custom domain on the Worker; Workers Builds production branch switched to `main`
+- [ ] 🧑 7.3 Vercel's production branch switched to `main` (the domain is already on Vercel)
 - [ ] 🧑 7.4 Merge the branch into `main`
 
 ### Later
