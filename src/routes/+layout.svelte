@@ -3,9 +3,11 @@
 	import { goto } from '$app/navigation';
 	import { asset, resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { titleFor } from '#lib/seo.ts';
 	import { campaigns } from '#lib/stores/campaigns.svelte.ts';
 	import { theme } from '#lib/stores/theme.svelte.ts';
 	import { view } from '#lib/stores/view.svelte.ts';
+	import { onMount } from 'svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children, data }: LayoutProps = $props();
@@ -21,6 +23,14 @@
 		if (theme.chosen) root.dataset.theme = theme.chosen;
 		else delete root.dataset.theme;
 	});
+
+	/**
+	 * Whether this browser's own state (its campaigns, the light/dark choice)
+	 * can be shown. A page rendered on the server (How it works) can't know
+	 * them, so those controls wait until the page is running here.
+	 */
+	let hydrated = $state(false);
+	onMount(() => (hydrated = true));
 
 	/** Players on a party's link see the page and nothing else of the app. */
 	const playing = $derived(page.route.id?.startsWith('/play') ?? false);
@@ -83,8 +93,7 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={asset('favicon.svg')} />
-	<title>Wares & Whispers: towns, shops and shopkeepers</title>
+	<title>{titleFor(page.route.id)}</title>
 </svelte:head>
 
 <header class="site-header no-print">
@@ -114,7 +123,7 @@
 								<option value={c.id}>{c.name}</option>
 							{/each}
 						</select>
-					{:else}
+					{:else if hydrated}
 						<select
 							value={campaigns.active.id}
 							onchange={(e) => campaigns.select(e.currentTarget.value)}
@@ -126,29 +135,34 @@
 						</select>
 					{/if}
 				</label>
-				<button
-					class="theme-toggle"
-					type="button"
-					onclick={() => theme.toggle()}
-					aria-label={theme.current === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-					title={theme.current === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-				>
-					{#if theme.current === 'dark'}
-						<!-- Sun: shown in dark mode, switches to light. -->
-						<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-							<circle cx="12" cy="12" r="4.5" fill="currentColor" />
-							<g stroke="currentColor" stroke-width="2" stroke-linecap="round">
-								<path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22" />
-								<path d="M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" />
-							</g>
-						</svg>
-					{:else}
-						<!-- Moon: shown in light mode, switches to dark. -->
-						<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-							<path fill="currentColor" d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />
-						</svg>
-					{/if}
-				</button>
+				{#if hydrated}
+					<button
+						class="theme-toggle"
+						type="button"
+						onclick={() => theme.toggle()}
+						aria-label={theme.current === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+						title={theme.current === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+					>
+						{#if theme.current === 'dark'}
+							<!-- Sun: shown in dark mode, switches to light. -->
+							<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+								<circle cx="12" cy="12" r="4.5" fill="currentColor" />
+								<g stroke="currentColor" stroke-width="2" stroke-linecap="round">
+									<path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22" />
+									<path d="M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" />
+								</g>
+							</svg>
+						{:else}
+							<!-- Moon: shown in light mode, switches to dark. -->
+							<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+								<path
+									fill="currentColor"
+									d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"
+								/>
+							</svg>
+						{/if}
+					</button>
+				{/if}
 				{#if data.user}
 					<form class="account" method="POST" action={resolve('/logout')}>
 						<button class="btn small" type="submit" title="Signed in as {data.user.email}">
@@ -178,6 +192,14 @@
 <main>
 	{@render children()}
 </main>
+
+{#if !playing}
+	<footer class="site-footer no-print">
+		<a href={resolve('/how-it-works')}>How it works</a>
+		<span aria-hidden="true">·</span>
+		<span>Free, unofficial D&amp;D 5e tools. Items and prices from the SRD 5.1 (CC-BY-4.0).</span>
+	</footer>
+{/if}
 
 <style>
 	.site-header {
@@ -276,6 +298,17 @@
 		.view-bar {
 			display: none;
 		}
+	}
+	.site-footer {
+		max-width: 1100px;
+		margin: 0 auto;
+		padding: 1rem 1rem 2rem;
+		border-top: 1px solid var(--line);
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 0.6rem;
+		color: var(--muted);
+		font-size: 0.85rem;
 	}
 	main {
 		max-width: 1100px;

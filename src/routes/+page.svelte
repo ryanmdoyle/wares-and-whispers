@@ -458,6 +458,7 @@
 			Pick a size and generate a settlement sized like a real medieval one. Every shop is run by a
 			member of the same family everywhere in your world, so your players will recognize the dwarf
 			at the forge, the halfling behind the counter and the gnome surrounded by smoke.
+			<a href={resolve('/how-it-works')}>How it works</a>
 		</p>
 		<button class="btn primary" type="button" onclick={generateNew}> Generate a settlement </button>
 	</section>

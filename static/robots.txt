@@ -1,3 +1,9 @@
-# allow crawling everything by default
+# Everything a visitor can open may be crawled. Pages that shouldn't be listed
+# say so themselves (a robots "noindex" tag), which crawlers only see if they
+# may fetch them, so they aren't blocked here.
 User-agent: *
-Disallow:
+Disallow: /api/
+Disallow: /auth/
+Disallow: /dev/
+
+Sitemap: https://waresandwhispers.com/sitemap.xml

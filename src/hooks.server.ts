@@ -8,6 +8,7 @@ import { afterResponse, closeDb, openDb } from '#platform';
 import type { Db } from '#lib/server/db.ts';
 import { DEV_COOKIE, DEV_USER } from '#lib/server/devauth.ts';
 import { announce, campaignTopic, whatChanged } from '#lib/server/realtime.ts';
+import { headTags, NO_SCRIPT, seoFor } from '#lib/seo.ts';
 
 /** Supabase for one request, keeping its sign-in cookies in step with the browser's. */
 function supabaseFor(event: RequestEvent): SupabaseClient | null {
@@ -50,7 +51,19 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	let response: Response | undefined;
 	try {
+		// Pages render in the browser, so the title, description and share card
+		// crawlers see are put in here (app.html marks the spot).
+		const seo = seoFor(event.route.id, event.url.pathname);
 		response = await resolve(event, {
+			// A page rendered on the server already has its <title> (from the
+			// layout) and its text, so it needs neither the title nor the note
+			// for visitors without JavaScript.
+			transformPageChunk: ({ html }) => {
+				const rendered = html.includes('<title>');
+				return html
+					.replace('<!--seo-->', () => headTags(seo, { withTitle: !rendered }))
+					.replace('<!--noscript-->', rendered ? '' : NO_SCRIPT);
+			},
 			// Supabase reads these when it runs in the browser after a server load.
 			filterSerializedResponseHeaders: (name) =>
 				name === 'content-range' || name === 'x-supabase-api-version'
