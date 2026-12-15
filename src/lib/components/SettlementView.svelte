@@ -269,6 +269,7 @@
 				family={familyOf(familyId)}
 				kin={kinOf(shop)}
 				{standingPrices}
+				clock={context?.clock}
 				region={settlement.region}
 				onReroll={editable
 					? () => act({ op: 'rerollShop', shopId: id }, () => rerollShop(settlement, id, input()))

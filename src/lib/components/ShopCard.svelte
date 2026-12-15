@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { formatDay as calendarDay, formatWait, getCalendar, relativeDay } from '#lib/calendar.ts';
 	import RumourText from '#lib/components/RumourText.svelte';
 	import { keeperName, type NamePatch } from '#lib/edit.ts';
 	import { SHOP_RULES } from '#lib/data/tiers.ts';
 	import { allCatalogItems } from '#lib/generator.ts';
 	import { formatPrice, roundPrice } from '#lib/money.ts';
 	import {
+		orderState,
 		partyPrices,
 		purchases,
 		remaining,
@@ -16,6 +18,7 @@
 		wordOfKin,
 		type Kin
 	} from '#lib/tracking.ts';
+	import type { TownClock } from '#lib/townops.ts';
 	import type { Family, RegionId, Relation, Rumour, Shop, StockItem, Truth } from '#lib/types.ts';
 
 	const TRUTHS: Truth[] = ['true', 'partly true', 'false'];
@@ -30,6 +33,7 @@
 		family,
 		kin = [],
 		standingPrices = true,
+		clock,
 		region,
 		onReroll,
 		onRumour,
@@ -51,6 +55,8 @@
 		family: Family;
 		kin?: Kin[];
 		standingPrices?: boolean;
+		/** The campaign's in-world date, when it keeps one: orders and restocks go by it. */
+		clock?: TownClock;
 		/** The town's region, so rumour places are built in the same part of the world. */
 		region?: RegionId;
 		onReroll?: () => void;
@@ -74,6 +80,16 @@
 	} = $props();
 
 	const bought = $derived(purchases(shop));
+	const cal = $derived(clock && getCalendar(clock.calendar));
+	/** An in-world day, "14 Tarsakh". */
+	const worldDay = (n: number) => (cal ? calendarDay(cal, n, { year: false }) : String(n));
+	const wait = (text: string) => (cal ? formatWait(cal, text) : text);
+	/** Days since the last restock, and whether that makes it due. */
+	const restock = $derived.by(() => {
+		if (!clock || shop.restockedDay === undefined) return undefined;
+		const since = clock.today - shop.restockedDay;
+		return { since, due: clock.restockEvery !== null && since >= clock.restockEvery };
+	});
 	const formatDay = (day: string) =>
 		new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
@@ -456,6 +472,11 @@
 						{bought.map((b) => `${b.count}× ${b.name}`).join(', ')}
 					</p>
 				{/if}
+				{#if restock}
+					<span class="restocked muted" class:due={restock.due}>
+						Restocked {worldDay(shop.restockedDay!)}{restock.due ? ': due again' : ''}
+					</span>
+				{/if}
 				{#if onRestock}
 					<button
 						class="link no-print"
@@ -615,13 +636,45 @@
 						<li class:ordered={order.order && !order.order.collected}>
 							<span>
 								{order.name}: <span class="price">{formatPrice(price(order.price))}</span>
-								<span class="muted">({order.wait})</span>
+								<span class="muted">({wait(order.wait)})</span>
 							</span>
 							{#if order.order?.collected}
 								<span class="order-state done">✓ Collected</span>
 							{:else if order.order}
-								<span class="order-state">
-									Ordered {formatDay(order.order.at)}
+								{@const state = orderState(order.order, clock?.today)}
+								<span class="order-state" class:ready={state === 'ready'}>
+									{#if clock && order.order.readyDay !== undefined}
+										{#if state === 'ready'}
+											📦 Ready to collect
+										{:else}
+											Ordered {order.order.placedDay !== undefined
+												? worldDay(order.order.placedDay)
+												: formatDay(order.order.at)}, due {worldDay(order.order.readyDay)}
+											({relativeDay(order.order.readyDay, clock.today)})
+										{/if}
+									{:else}
+										Ordered {formatDay(order.order.at)}
+									{/if}
+									{#if onOrder && clock && order.order.readyDay !== undefined}
+										{#if state === 'waiting'}
+											<button
+												class="link no-print"
+												type="button"
+												onclick={() => onOrder(order.name, 'ready')}
+												title="It came in early"
+											>
+												Here now
+											</button>
+										{/if}
+										<button
+											class="link no-print"
+											type="button"
+											onclick={() => onOrder(order.name, 'delay')}
+											title="Held up on the road: due a {cal?.week.name} later"
+										>
+											Delay
+										</button>
+									{/if}
 									{#if onOrder}
 										<button
 											class="link no-print"
@@ -1241,6 +1294,17 @@
 	}
 	.order-state.done {
 		color: var(--good);
+	}
+	.order-state.ready {
+		color: var(--good);
+		font-weight: 600;
+	}
+	.restocked {
+		font-size: 0.85rem;
+	}
+	.restocked.due {
+		color: var(--warn);
+		font-weight: 600;
 	}
 	.orders .link {
 		font-size: 0.82rem;

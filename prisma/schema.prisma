@@ -72,6 +72,13 @@ model Campaign {
   rumourMode     RumourMode @default(first)
   /// Whether a party's standing with a keeper changes their prices.
   standingPrices Boolean    @default(true)
+  /// The in-world calendar (src/lib/calendar.ts): harptos | gregorian | days.
+  /// Null: the campaign doesn't keep a date.
+  calendar       String?
+  /// The in-world date, as a day number in that calendar.
+  today          Int?
+  /// Shops are due a restock this many days after their last one. Null: only by hand.
+  restockEvery   Int?
   createdAt      DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime   @updatedAt @db.Timestamptz(3)
 
@@ -83,6 +90,8 @@ model Campaign {
   towns       Town[]
   keepers     Keeper[]
   rumours     Rumour[]
+  events      CalendarEvent[]
+  journal     JournalEntry[]
 }
 
 model CampaignMember {
@@ -186,35 +195,41 @@ model Town {
   dmNotes        String?
   /// Names, quirks and rumours the town uses, so new towns can avoid them.
   contentKeys    String[]
+  /// Passing time doesn't restock it (raided, besieged, snowed in).
+  restockHeld    Boolean    @default(false)
   createdAt      DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime   @updatedAt @db.Timestamptz(3)
 
-  campaign    Campaign    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaign    Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   shops       Shop[]
-  partiesHere Party[]     @relation("PartyLocation")
+  partiesHere Party[]         @relation("PartyLocation")
   knownBy     PartyTown[]
+  events      CalendarEvent[]
+  journal     JournalEntry[]
 
   @@unique([campaignId, lookupKey])
 }
 
 model Shop {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  townId      String   @db.Uuid
+  id           String   @id @default(uuid(7)) @db.Uuid
+  townId       String   @db.Uuid
   /// inn | general | smithy | weapons | armor | potions | magic
-  type        String
+  type         String
   /// The random stream that built it (shop:weapons:2), so "Detail one"
   /// always writes up the same next shop.
-  slot        Int
+  slot         Int
   /// Order on the page.
-  position    Int
-  name        String
+  position     Int
+  name         String
   /// The DM (or a book) named it, so rerolls keep the name.
-  nameFixed   Boolean  @default(false)
+  nameFixed    Boolean  @default(false)
   /// What it can order in from a bigger town: [{ "name", "priceCp", "wait" }].
-  orderable   Json
-  restockedAt DateTime @default(now()) @db.Timestamptz(3)
-  createdAt   DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  orderable    Json
+  restockedAt  DateTime @default(now()) @db.Timestamptz(3)
+  /// The in-world day of its last restock, when the campaign keeps a date.
+  restockedDay Int?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
 
   town      Town           @relation(fields: [townId], references: [id], onDelete: Cascade)
   keepers   Keeper[]
@@ -349,6 +364,7 @@ model Party {
   rumours     PartyRumour[]
   purchases   Purchase[]
   orders      SpecialOrder[]
+  journal     JournalEntry[]
 
   @@index([campaignId])
 }
@@ -379,6 +395,8 @@ model PartyKeeper {
   keeperId String    @db.Uuid
   /// When the party first visited. Null: not met yet (the DM may still have a note).
   metAt    DateTime? @db.Timestamptz(3)
+  /// The in-world day they first visited, when the campaign keeps a date.
+  metDay   Int?
   /// Null: never set, which counts as neutral.
   standing Standing?
   note     String?
@@ -395,6 +413,8 @@ model PartyRumour {
   partyId  String   @db.Uuid
   rumourId String   @db.Uuid
   heardAt  DateTime @default(now()) @db.Timestamptz(3)
+  /// The in-world day they heard it, when the campaign keeps a date.
+  heardDay Int?
 
   party  Party  @relation(fields: [partyId], references: [id], onDelete: Cascade)
   rumour Rumour @relation(fields: [rumourId], references: [id], onDelete: Cascade)
@@ -414,6 +434,8 @@ model Purchase {
   /// What they paid for each, in copper, standing and discounts included.
   unitPriceCp Int
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  /// The in-world day, when the campaign keeps a date.
+  day         Int?
 
   party  Party  @relation(fields: [partyId], references: [id], onDelete: Cascade)
   shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
@@ -426,18 +448,22 @@ model Purchase {
 
 /// Something the party ordered in. Cancelling deletes it.
 model SpecialOrder {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  partyId     String    @db.Uuid
-  shopId      String    @db.Uuid
-  keeperId    String    @db.Uuid
-  itemName    String
+  id           String    @id @default(uuid(7)) @db.Uuid
+  partyId      String    @db.Uuid
+  shopId       String    @db.Uuid
+  keeperId     String    @db.Uuid
+  itemName     String
   /// The listed price in copper. The party's standing is applied when shown.
-  priceCp     Int
+  priceCp      Int
   /// "3–4 weeks"
-  wait        String
-  placedAt    DateTime  @default(now()) @db.Timestamptz(3)
+  wait         String
+  placedAt     DateTime  @default(now()) @db.Timestamptz(3)
   /// Null until the party picks it up.
-  collectedAt DateTime? @db.Timestamptz(3)
+  collectedAt  DateTime? @db.Timestamptz(3)
+  /// In-world days, when the campaign keeps a date: ordered, due in, picked up.
+  placedDay    Int?
+  readyDay     Int?
+  collectedDay Int?
 
   party  Party  @relation(fields: [partyId], references: [id], onDelete: Cascade)
   shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
@@ -446,4 +472,58 @@ model SpecialOrder {
   @@index([partyId])
   @@index([shopId])
   @@index([keeperId])
+}
+
+// ── Time: the calendar's events and the party's journal ────────────────────
+
+/// Something on the calendar: a market day, a festival in one town, a deadline.
+model CalendarEvent {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  campaignId String   @db.Uuid
+  /// Where it happens, if somewhere in particular.
+  townId     String?  @db.Uuid
+  title      String
+  /// The first (or only) day it happens.
+  day        Int
+  /// none | week | month | year
+  repeat     String   @default("none")
+  /// Players see it on their link (DM-only events are for plans and secrets).
+  players    Boolean  @default(true)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  town     Town?    @relation(fields: [townId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId])
+}
+
+enum JournalKind {
+  /// The DM wrote it.
+  note
+  /// The party arrived somewhere.
+  arrived
+  /// Time passed, and what came of it (restocks, orders due).
+  time
+}
+
+/// A line in the campaign's journal, on the in-world day it happened.
+model JournalEntry {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  campaignId String      @db.Uuid
+  /// The party it's about. Null: the whole world (time passing).
+  partyId    String?     @db.Uuid
+  townId     String?     @db.Uuid
+  day        Int
+  kind       JournalKind
+  text       String
+  /// Players see it under "Our adventure so far".
+  players    Boolean     @default(false)
+  createdAt  DateTime    @default(now()) @db.Timestamptz(3)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  party    Party?   @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  town     Town?    @relation(fields: [townId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, day])
+  @@index([partyId])
 }

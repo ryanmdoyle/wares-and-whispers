@@ -1,6 +1,14 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { PUBLIC_SUPABASE_PUBLISHABLE_KEY, PUBLIC_SUPABASE_URL } from '$app/env/public';
+	import {
+		SEASON_LABEL,
+		describeDay,
+		formatDay as worldDate,
+		formatWait,
+		getCalendar,
+		relativeDay
+	} from '#lib/calendar.ts';
 	import { coalesce } from '#lib/live.ts';
 	import { getRegion } from '#lib/data/regions.ts';
 	import { getTier } from '#lib/data/tiers.ts';
@@ -66,6 +74,7 @@
 				heard: update.heard,
 				orders: update.orders,
 				bought: update.bought,
+				clock: update.clock,
 				towns: known ? view.towns.map((t) => (t.id === town.id ? town : t)) : [town, ...view.towns]
 			};
 		}
@@ -149,6 +158,14 @@
 	const standing = (s: PlayerShop['standing']) => RELATIONS.find((r) => r.value === s)!;
 	const formatDay = (day: string) =>
 		new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+	/** The in-world date, when the DM keeps one. */
+	const clock = $derived(view.clock);
+	const cal = $derived(clock && getCalendar(clock.calendar));
+	const worldDay = (n: number, year = false) => (cal ? worldDate(cal, n, { year }) : '');
+	const wait = (text: string) => (cal ? formatWait(cal, text) : text);
+	let journalAll = $state(false);
+	const journal = $derived(clock ? (journalAll ? clock.journal : clock.journal.slice(-12)) : []);
+
 	const totalShops = (town: PlayerTown) =>
 		Object.values(town.shopTotals).reduce((a, b) => a + (b ?? 0), 0);
 </script>
@@ -198,7 +215,7 @@
 			<p class="order-title">Can be ordered in</p>
 			<ul class="orderable">
 				{#each shop.orderable as o (o.name)}
-					<li>{o.name}: {formatPrice(o.price)} <span class="muted">({o.wait})</span></li>
+					<li>{o.name}: {formatPrice(o.price)} <span class="muted">({wait(o.wait)})</span></li>
 				{/each}
 			</ul>
 		{/if}
@@ -237,6 +254,34 @@
 	</p>
 {/if}
 
+{#if clock && cal}
+	{@const p = cal.parts(clock.today)}
+	<section class="card block today">
+		<p class="kicker">Today</p>
+		<p class="date">{worldDay(clock.today, true)}</p>
+		<p class="muted">
+			{describeDay(cal, clock.today)}{#if p.season}. {SEASON_LABEL[p.season]}{/if}.
+		</p>
+		{#if clock.upcoming.length}
+			<h2>Coming up</h2>
+			<ul class="soon">
+				{#each clock.upcoming.slice(0, 8) as u, i (i)}
+					<li>
+						{#if u.festival}
+							🎉 <strong>{u.title}</strong>, a festival day
+							<span class="muted">({relativeDay(u.day, clock.today)})</span>
+						{:else}
+							<strong>{worldDay(u.day)}</strong>
+							<span class="muted">({relativeDay(u.day, clock.today)})</span>:
+							{u.title}{#if u.town}, {u.town}{/if}
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
+{/if}
+
 {#if here}
 	<section class="here">
 		<h2>📍 You're in {here.name}</h2>
@@ -258,7 +303,7 @@
 					<li>
 						<strong>{m.name}</strong>
 						{formatPrice(m.price)} at {m.shop.name}, {m.town.name}
-						{#if m.wait}<span class="muted">(order: {m.wait})</span>{/if}
+						{#if m.wait}<span class="muted">(order: {wait(m.wait)})</span>{/if}
 					</li>
 				{/each}
 			</ul>
@@ -289,7 +334,17 @@
 						<li>
 							<strong>{o.item}</strong>
 							{formatPrice(o.price)} from {o.shop}, {o.town}
-							<span class="muted">(ordered {formatDay(o.at)}, {o.wait})</span>
+							{#if clock && o.readyDay !== undefined}
+								{#if o.readyDay <= clock.today}
+									<span class="ready">📦 ready to collect</span>
+								{:else}
+									<span class="muted">
+										(due {worldDay(o.readyDay)}, {relativeDay(o.readyDay, clock.today)})
+									</span>
+								{/if}
+							{:else}
+								<span class="muted">(ordered {formatDay(o.at)}, {o.wait})</span>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -308,6 +363,28 @@
 				</ul>
 			</div>
 		{/if}
+	</section>
+{/if}
+
+{#if journal.length}
+	<section class="card block">
+		<h2>Our adventure so far</h2>
+		{#if clock && !journalAll && clock.journal.length > journal.length}
+			<button class="btn small" type="button" onclick={() => (journalAll = true)}>
+				Show the start
+			</button>
+		{/if}
+		<table class="journal">
+			<tbody>
+				{#each journal as j, i (i)}
+					<tr>
+						<th scope="row">{worldDay(j.day)}</th>
+						<td>{j.town ?? ''}</td>
+						<td class="what">{j.text}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
 	</section>
 {/if}
 
@@ -473,5 +550,52 @@
 	}
 	.town[open] summary {
 		margin-bottom: 0.5rem;
+	}
+	.today .kicker {
+		margin: 0;
+		font-variant: small-caps;
+		letter-spacing: 0.04em;
+		color: var(--accent);
+		font-weight: 700;
+	}
+	.today .date {
+		margin: 0;
+		font-family: var(--serif);
+		font-size: 1.6rem;
+		line-height: 1.2;
+	}
+	.today p {
+		margin-bottom: 0.4rem;
+	}
+	.today h2 {
+		margin-top: 0.75rem;
+	}
+	.soon {
+		margin: 0;
+		padding-left: 1.2rem;
+	}
+	.ready {
+		color: var(--good);
+		font-weight: 600;
+	}
+	.journal {
+		width: 100%;
+		border-collapse: collapse;
+		margin-top: 0.5rem;
+		font-size: 0.92rem;
+	}
+	.journal th,
+	.journal td {
+		text-align: left;
+		vertical-align: top;
+		padding: 0.3rem 0.5rem 0.3rem 0;
+		border-bottom: 1px dashed var(--line);
+	}
+	.journal th {
+		white-space: nowrap;
+		font-weight: 600;
+	}
+	.journal .what {
+		white-space: pre-line;
 	}
 </style>

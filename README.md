@@ -79,6 +79,15 @@ A settlement and shopkeeper generator for tabletop RPGs (built with D&D 5e in mi
   where they are, the towns and shops they know at their prices, rumors they've heard, orders and
   purchases. It updates live as you mark things, and stays open 12 hours at a time, so you reopen
   it each session.
+- **Calendar.** Signed in, a campaign can keep the in-world date: the Calendar of Harptos
+  (Forgotten Realms: 30-day months in tendays, festival days between months, Shieldmeet every fourth
+  year), real-world months, or just a day count. "Pass time" restocks shops that are due (every
+  tenday, say; or only by hand), except in towns you've held after a raid, and brings special orders
+  in on their day. Orders get a due date somewhere in their wait, and can be marked early or delayed.
+  Everything the party does is dated, so the **Calendar** page has a journal that fills itself in
+  (keepers met, rumors heard, purchases, orders, arrivals) beside your own notes, a month at a glance,
+  and events: market days every tenday, a festival in one town, a deadline only you can see. The
+  player link shows the date, what's coming up and "Our adventure so far".
 - **Player view.** One click hides rumors, quirks, bargaining, notes and the DM's buttons, leaving
   shop names, keepers, stock and prices to show the players at the table or print as a handout.
 - **Print-friendly**, mobile-friendly, light and dark mode. No account needed to generate towns.
@@ -132,9 +141,10 @@ Setting it up from scratch (Supabase, Vercel, environment variables, email) is i
 | `src/lib/data/regions.ts`    | Regions: prices, local goods, names, rumors     |
 | `src/lib/data/rumours.ts`    | Rumor tables for each family                    |
 | `src/lib/generator.ts`       | Builds a settlement from a seed                 |
+| `src/lib/calendar.ts`        | In-world calendars, recurring events, waits     |
 | `src/lib/content/`           | Versioned tables, content keys, golden tests    |
 | `src/lib/stores/*.svelte.ts` | Signed-out campaigns and towns (localStorage)   |
-| `src/lib/server/`            | Accounts, campaigns, towns, player links        |
+| `src/lib/server/`            | Accounts, campaigns, towns, calendar, players   |
 | `prisma/`                    | Database schema and migrations                  |
 | `src/lib/tracking.ts`        | What the party did: visits, standing, purchases |
 | `src/lib/party.ts`           | Campaign-wide summaries for the Party page      |

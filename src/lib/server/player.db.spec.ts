@@ -151,6 +151,7 @@ describe.skipIf(!TEST_DATABASE_URL)('player links', () => {
 			hereId: full.hereId,
 			heard: full.heard,
 			orders: full.orders,
+			clock: full.clock,
 			bought: full.bought
 		});
 		expect(full.bought).toEqual([

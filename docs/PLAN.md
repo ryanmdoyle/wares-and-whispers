@@ -298,8 +298,13 @@ Postgres.
 
 ### Later
 
-- In-game calendar: "Advance time" makes orders ready and restocks shops
-- Activity log for session recaps (and undo)
+- ~~In-game calendar: "Advance time" makes orders ready and restocks shops~~ Done (December 2026):
+  `src/lib/calendar.ts`, `src/lib/server/calendar.ts` and the Calendar page. Signed-in campaigns
+  only; the browser-only app has no date.
+- Activity log for session recaps (and undo). The calendar's journal covers the recap (it dates
+  what the party does); undo is still to do.
+- Calendar: weather or "region conditions" that change stock and prices for a while; rumours that
+  go stale; the DM's own calendar (month names and lengths)
 - Campaign homebrew items the generator can stock
 - One family running several shop types (temples, stables, rival inns)
 - Player accounts (invites), player notes and wishlists

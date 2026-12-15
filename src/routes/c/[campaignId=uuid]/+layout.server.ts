@@ -4,6 +4,7 @@ import {
 	listMustHaves,
 	shownFamilies
 } from '#lib/server/campaigns.ts';
+import { calendarState } from '#lib/server/calendar.ts';
 import { dmAccess } from '#lib/server/guard.ts';
 import type { LayoutServerLoad } from './$types';
 
@@ -19,7 +20,9 @@ export const load: LayoutServerLoad = async (event) => {
 			name: campaign.name,
 			avoidRepeats: campaign.avoidRepeats,
 			rumourMode: campaign.rumourMode,
-			standingPrices: campaign.standingPrices
+			standingPrices: campaign.standingPrices,
+			/** The in-world date, when the campaign keeps one. */
+			clock: calendarState(campaign)
 		},
 		parties: parties.map((p) => ({
 			id: p.id,

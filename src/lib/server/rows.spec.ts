@@ -83,7 +83,9 @@ function partyView(rows: PartyRows): PartyView {
 			keeperId: o.keeperId,
 			itemName: o.itemName,
 			placedAt: o.placedAt as Date,
-			collectedAt: (o.collectedAt as Date | null) ?? null
+			collectedAt: (o.collectedAt as Date | null) ?? null,
+			placedDay: o.placedDay ?? null,
+			readyDay: o.readyDay ?? null
 		}))
 	};
 }
