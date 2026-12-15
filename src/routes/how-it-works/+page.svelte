@@ -224,6 +224,13 @@
 				every saved town.
 			</li>
 			<li>
+				<strong>A calendar.</strong> Signed in, keep the in-world date in the Calendar of Harptos, real-world
+				months or a plain day count. Passing time restocks shops that are due, brings special orders in
+				on their day, and fills in a journal of who the party met, what they heard and bought, and where
+				they went. Add market days, festivals and deadlines, and show players the date, what's coming
+				up and their adventure so far.
+			</li>
+			<li>
 				<strong>Towns from a book.</strong> Enter a published adventure's town, its size, region and exactly
 				which shops it has, and your families run them.
 			</li>
