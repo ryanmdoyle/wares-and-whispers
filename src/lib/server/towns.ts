@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { getCalendar } from '#lib/calendar.ts';
 import { CUSTOM_RUMOUR_PREFIX, usedKeys } from '#lib/content/keys.ts';
 import { CONTENT_VERSION, normalizeVersion } from '#lib/content/versioned.ts';
 import { addStockItem, removeShop, removeStockItem, renameShop } from '#lib/edit.ts';
@@ -26,6 +27,7 @@ import {
 	setRumourTold,
 	setVisited,
 	townProgress,
+	type Clock,
 	type Kin
 } from '#lib/tracking.ts';
 import type { TownOp, TownPage } from '#lib/townops.ts';
@@ -80,6 +82,21 @@ import {
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const json = (value: unknown) => value as Prisma.InputJsonValue;
+
+/** The campaign's in-world date, if it keeps one (see calendar.ts). `seed` is the town's id. */
+export function clockOf(
+	campaign: Pick<Campaign, 'calendar' | 'today'>,
+	seed: string
+): Clock | undefined {
+	if (!campaign.calendar || campaign.today === null) return undefined;
+	return { calendar: getCalendar(campaign.calendar), today: campaign.today, seed };
+}
+
+/** Marks every shop in a new town as stocked today, when the campaign keeps a date. */
+function stockedToday(town: Settlement, today: number | null): Settlement {
+	if (today === null) return town;
+	return { ...town, shops: town.shops.map((shop) => ({ ...shop, restockedDay: today })) };
+}
 
 // ── What the generator needs from a campaign ───────────────────────────────
 
@@ -584,7 +601,7 @@ export async function saveSeedTown(
 			select: { id: true }
 		});
 		if (saved) return saved.id;
-		const rows = townToRows(town, {
+		const rows = townToRows(stockedToday(town, campaign.calendar ? campaign.today : null), {
 			campaignId: campaign.id,
 			bankRumourIds: context.bankRumourIds
 		});
@@ -622,7 +639,7 @@ export async function saveBookTown(db: Db, campaign: Campaign, value: unknown): 
 			})),
 			campaignId: campaign.id
 		});
-		const rows = townToRows(town, {
+		const rows = townToRows(stockedToday(town, campaign.calendar ? campaign.today : null), {
 			campaignId: campaign.id,
 			bankRumourIds: context.bankRumourIds
 		});
@@ -716,6 +733,8 @@ export function parseOp(value: unknown): TownOp {
 			};
 		case 'notes':
 			return { op: 'notes', notes: text(input.notes, 'notes', { max: 20_000 }) };
+		case 'holdRestocks':
+			return { op: 'holdRestocks', value: bool(input.value, 'value') };
 		case 'visited':
 		case 'told':
 			return { op: input.op, shopId: shopId(), value: bool(input.value, 'value') };
@@ -735,7 +754,11 @@ export function parseOp(value: unknown): TownOp {
 				op: 'order',
 				shopId: shopId(),
 				name: text(input.name, 'item', { max: 200, required: true }),
-				action: oneOf(input.action, ['order', 'collect', 'cancel'] as const, 'order action')
+				action: oneOf(
+					input.action,
+					['order', 'collect', 'cancel', 'ready', 'delay'] as const,
+					'order action'
+				)
 			};
 		default:
 			error(400, "That change isn't one the server knows.");
@@ -761,6 +784,7 @@ const KEEPS_SHAPE = new Set<TownOp['op']>([
 	'note',
 	'sell',
 	'notes',
+	'holdRestocks',
 	'editRumour',
 	'rename',
 	'addItem',
@@ -778,7 +802,7 @@ interface Change {
 	restocked?: string[];
 }
 
-function change(op: TownOp, view: Settlement, context: CampaignContext): Change {
+function change(op: TownOp, view: Settlement, context: CampaignContext, clock?: Clock): Change {
 	const { input, families } = context;
 	if ('shopId' in op && op.shopId && !view.shops.some((s) => s.id === op.shopId)) {
 		error(404, 'No such shop in this town.');
@@ -830,6 +854,11 @@ function change(op: TownOp, view: Settlement, context: CampaignContext): Change 
 			if (!next.notes) delete next.notes;
 			return { next };
 		}
+		case 'holdRestocks': {
+			const next: Settlement = { ...view, restockHeld: op.value };
+			if (!op.value) delete next.restockHeld;
+			return { next };
+		}
 		case 'visited':
 			return { next: setVisited(view, op.shopId, op.value) };
 		case 'told':
@@ -841,7 +870,7 @@ function change(op: TownOp, view: Settlement, context: CampaignContext): Change 
 		case 'sell':
 			return { next: sell(view, op.shopId, op.item, op.delta) };
 		case 'order':
-			return { next: setOrder(view, op.shopId, op.name, op.action) };
+			return { next: setOrder(view, op.shopId, op.name, op.action, undefined, clock) };
 	}
 }
 
@@ -864,11 +893,13 @@ export async function applyTownOp(
 			exceptTownId: townId,
 			history: MAKES_SOMETHING.has(op.op)
 		});
-		const result = change(op, loaded.view, context);
+		const clock = clockOf(campaign, townId);
+		const result = change(op, loaded.view, context, clock);
 		await persistTown(tx, loaded, result, {
 			partyId,
 			context,
-			standingPrices: campaign.standingPrices
+			standingPrices: campaign.standingPrices,
+			today: clock?.today ?? null
 		});
 		// For changes that only edit what's there, the town is exactly what was just
 		// written, so it isn't read back (tests check the two agree). Changes that add,
@@ -902,12 +933,50 @@ export async function stockMustHavesEverywhere(db: Db, campaign: Campaign): Prom
 				{
 					partyId: party.id,
 					context,
-					standingPrices: campaign.standingPrices
+					standingPrices: campaign.standingPrices,
+					today: campaign.calendar ? campaign.today : null
 				}
 			);
 		});
 	}
 	return changed;
+}
+
+/**
+ * Restocks the shops in a town last restocked on or before `dueBy`, as time
+ * passes (see calendar.ts). `campaign.today` is the new date. Returns how
+ * many shops it restocked.
+ */
+export async function restockDueShops(
+	db: Db,
+	campaign: Campaign,
+	townId: string,
+	dueBy: number
+): Promise<number> {
+	return db.$transaction(async (tx) => {
+		await tx.$queryRaw`SELECT id FROM "Town" WHERE id = ${townId}::uuid FOR UPDATE`;
+		const party = await tx.party.findFirstOrThrow({ where: { campaignId: campaign.id } });
+		const loaded = await loadTown(tx, campaign.id, townId, party.id);
+		const due = loaded.view.shops
+			.filter((s) => s.restockedDay !== undefined && s.restockedDay <= dueBy)
+			.map((s) => s.id);
+		if (!due.length) return 0;
+		const context = await campaignContext(tx, campaign, { exceptTownId: townId, history: false });
+		let next = loaded.view;
+		for (const shopId of due) next = restock(next, context.input, shopId);
+		await persistTown(
+			tx,
+			loaded,
+			{ next, restocked: due },
+			{
+				partyId: party.id,
+				context,
+				standingPrices: campaign.standingPrices,
+				today: campaign.today
+			}
+		);
+		return due.length;
+	});
 }
 
 // ── Writing what changed ───────────────────────────────────────────────────
@@ -916,6 +985,8 @@ interface PersistOptions {
 	partyId: string;
 	context: CampaignContext;
 	standingPrices: boolean;
+	/** The in-world day, when the campaign keeps a date: what the party did is dated with it. */
+	today: number | null;
 }
 
 /** A shop's stock without what's been sold: what restocks and edits change. */
@@ -935,6 +1006,9 @@ async function persistTown(tx: Tx, loaded: LoadedTown, result: Change, opts: Per
 	const townData: Prisma.TownUpdateInput = {};
 	if (!sameJson(next.shopTotals, view.shopTotals)) townData.shopTotals = json(next.shopTotals);
 	if ((next.notes ?? null) !== (view.notes ?? null)) townData.dmNotes = next.notes ?? null;
+	if (Boolean(next.restockHeld) !== Boolean(view.restockHeld)) {
+		townData.restockHeld = Boolean(next.restockHeld);
+	}
 	const keys = usedKeys(next);
 	if (!sameJson([...keys].sort(), [...row.contentKeys].sort())) townData.contentKeys = keys;
 	if (Object.keys(townData).length) await tx.town.update({ where: { id: row.id }, data: townData });
@@ -948,7 +1022,8 @@ async function persistTown(tx: Tx, loaded: LoadedTown, result: Change, opts: Per
 	for (const [position, shop] of next.shops.entries()) {
 		const old = before.get(shop.id);
 		if (!old) {
-			const rows = shopToRows(shop, position, row.id, ids);
+			const fresh = opts.today === null ? shop : { ...shop, restockedDay: opts.today };
+			const rows = shopToRows(fresh, position, row.id, ids);
 			await tx.shop.create({ data: rows.shop });
 			await tx.keeper.create({ data: rows.keeper });
 			if (rows.rumour) await tx.rumour.create({ data: rows.rumour });
@@ -964,7 +1039,10 @@ async function persistTown(tx: Tx, loaded: LoadedTown, result: Change, opts: Per
 		if (!sameJson(shop.specialOrders.map(offer), old.specialOrders.map(offer))) {
 			shopData.orderable = offersJson(shop);
 		}
-		if (result.restocked?.includes(shop.id)) shopData.restockedAt = now;
+		if (result.restocked?.includes(shop.id)) {
+			shopData.restockedAt = now;
+			if (opts.today !== null) shopData.restockedDay = opts.today;
+		}
 		if (Object.keys(shopData).length) {
 			await tx.shop.update({ where: { id: ref.shopId }, data: shopData });
 		}
@@ -1080,6 +1158,7 @@ async function writeParty(
 		const existing = await tx.partyKeeper.findUnique({ where });
 		const data = {
 			metAt: shop.visited ? (existing?.metAt ?? now) : null,
+			metDay: shop.visited ? (existing?.metAt ? existing.metDay : opts.today) : null,
 			standing: shop.keeper.relation ?? null,
 			note: shop.keeper.note ?? null
 		};
@@ -1089,8 +1168,13 @@ async function writeParty(
 	const told = Boolean(shop.keeper.rumour?.told);
 	if (ref.rumourId && Boolean(old.keeper.rumour?.told) !== told) {
 		const where = { partyId_rumourId: { partyId, rumourId: ref.rumourId } };
-		if (told) await tx.partyRumour.upsert({ where, create: where.partyId_rumourId, update: {} });
-		else await tx.partyRumour.deleteMany({ where: { partyId, rumourId: ref.rumourId } });
+		if (told) {
+			await tx.partyRumour.upsert({
+				where,
+				create: { ...where.partyId_rumourId, heardDay: opts.today },
+				update: {}
+			});
+		} else await tx.partyRumour.deleteMany({ where: { partyId, rumourId: ref.rumourId } });
 	}
 
 	// Purchases. A restock or stock edit resets what's sold; that's not the party un-buying.
@@ -1112,7 +1196,8 @@ async function writeParty(
 						keeperId,
 						itemName: item.name,
 						qty: delta,
-						unitPriceCp: toCp(item.price * factor)
+						unitPriceCp: toCp(item.price * factor),
+						day: opts.today
 					}
 				});
 			} else {
@@ -1134,7 +1219,9 @@ async function writeParty(
 					keeperId,
 					itemName: o.name,
 					priceCp: toCp(o.price),
-					wait: o.wait
+					wait: o.wait,
+					placedDay: now_.placedDay ?? null,
+					readyDay: now_.readyDay ?? null
 				}
 			});
 		} else if (now_?.collected && was && !was.collected) {
@@ -1143,8 +1230,17 @@ async function writeParty(
 				orderBy: { placedAt: 'desc' }
 			});
 			if (order) {
-				await tx.specialOrder.update({ where: { id: order.id }, data: { collectedAt: now } });
+				await tx.specialOrder.update({
+					where: { id: order.id },
+					data: { collectedAt: now, collectedDay: opts.today }
+				});
 			}
+		} else if (now_ && was && !now_.collected && now_.readyDay !== was.readyDay) {
+			// Arrived early, or held up.
+			await tx.specialOrder.updateMany({
+				where: waiting,
+				data: { readyDay: now_.readyDay ?? null }
+			});
 		} else if (!now_ && was && !was.collected) {
 			const order = await tx.specialOrder.findFirst({
 				where: waiting,

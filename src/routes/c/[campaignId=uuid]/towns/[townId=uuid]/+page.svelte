@@ -59,6 +59,17 @@
 			{here ? '📍 Party is here' : 'Party is here?'}
 		</button>
 	</form>
+	{#if data.campaign.clock?.restockEvery}
+		<button
+			class="btn"
+			type="button"
+			aria-pressed={!!town.restockHeld}
+			onclick={() => run({ op: 'holdRestocks', value: !town.restockHeld })}
+			title="Held, passing time doesn't restock this town: after a raid, a siege, a blizzard"
+		>
+			{town.restockHeld ? '✋ Restocks held' : 'Hold restocks'}
+		</button>
+	{/if}
 	<button class="btn" type="button" onclick={() => window.print()}>Print</button>
 	<button
 		class="btn"
@@ -96,7 +107,8 @@
 		kin: page.kin,
 		standingPrices: data.campaign.standingPrices,
 		mustHaves: data.mustHaves,
-		minimumsHref: `${base}/settings#town-minimums`
+		minimumsHref: `${base}/settings#town-minimums`,
+		clock: data.campaign.clock ?? undefined
 	}}
 />
 

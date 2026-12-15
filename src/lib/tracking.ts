@@ -1,3 +1,4 @@
+import { waitDays, type CalendarSystem } from '#lib/calendar.ts';
 import { RETURNING, WORD_OF_KIN } from '#lib/data/reactions.ts';
 import { createRng } from '#lib/rng.ts';
 import type { Relation, Rumour, Settlement, Shop, StockItem } from '#lib/types.ts';
@@ -66,7 +67,19 @@ export function sell(
 	});
 }
 
-export type OrderAction = 'order' | 'collect' | 'cancel';
+/**
+ * What the DM does with a special order. `ready` (it's arrived early) and
+ * `delay` (held up a week) only mean something when the campaign keeps a date.
+ */
+export type OrderAction = 'order' | 'collect' | 'cancel' | 'ready' | 'delay';
+
+/** The campaign's in-world date, for things that happen on a day (see calendar.ts). */
+export interface Clock {
+	calendar: CalendarSystem;
+	today: number;
+	/** Makes each town's order waits its own: the town's id. */
+	seed: string;
+}
 
 /** Today's date where the DM is (YYYY-MM-DD), not in UTC. */
 function localDay(date = new Date()): string {
@@ -76,14 +89,17 @@ function localDay(date = new Date()): string {
 
 /**
  * Places, collects or cancels a special order. Ordering marks the shop as
- * visited. `today` is the date to record (YYYY-MM-DD).
+ * visited. `today` is the date to record (YYYY-MM-DD). With a `clock`, an
+ * order also records the in-world day and when it will arrive, somewhere in
+ * its wait.
  */
 export function setOrder(
 	settlement: Settlement,
 	shopId: string,
 	name: string,
 	action: OrderAction,
-	today = localDay()
+	today = localDay(),
+	clock?: Clock
 ): Settlement {
 	return patchShop(settlement, shopId, (shop) => {
 		const specialOrders = shop.specialOrders.map((o) => {
@@ -95,10 +111,40 @@ export function setOrder(
 			}
 			if (action === 'collect')
 				return o.order ? { ...o, order: { ...o.order, collected: true } } : o;
-			return { ...o, order: { at: today } };
+			if (action === 'ready' || action === 'delay') {
+				if (!o.order || o.order.collected || !clock) return o;
+				const due = o.order.readyDay ?? clock.today;
+				const readyDay =
+					action === 'ready'
+						? clock.today
+						: Math.max(due, clock.today) + clock.calendar.week.length;
+				return { ...o, order: { ...o.order, readyDay } };
+			}
+			if (!clock) return { ...o, order: { at: today } };
+			const wait = waitDays(
+				clock.calendar,
+				o.wait,
+				`${clock.seed}:${shop.id}:${o.name}:${clock.today}`
+			);
+			return {
+				...o,
+				order: { at: today, placedDay: clock.today, readyDay: clock.today + wait }
+			};
 		});
 		return { ...shop, specialOrders, visited: action === 'order' || shop.visited };
 	});
+}
+
+/** Where an order stands: waiting, ready to collect (its day has come), or collected. */
+export function orderState(
+	order: NonNullable<Shop['specialOrders'][number]['order']>,
+	today?: number | null
+): 'waiting' | 'ready' | 'collected' {
+	if (order.collected) return 'collected';
+	if (today !== undefined && today !== null && order.readyDay !== undefined) {
+		return order.readyDay <= today ? 'ready' : 'waiting';
+	}
+	return 'waiting';
 }
 
 /** The DM's own wording or truth for a keeper's rumour. A blank text keeps the old one. */

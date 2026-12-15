@@ -82,6 +82,9 @@ export interface PendingOrder extends Where {
 	wait: string;
 	/** The day it was ordered (YYYY-MM-DD). */
 	at: string;
+	/** In-world days, when the campaign keeps a date: ordered and due. */
+	placedDay?: number;
+	readyDay?: number;
 	keeper: string;
 	surname?: string;
 	familyId: FamilyRole;
@@ -100,6 +103,8 @@ export function pendingOrders(towns: Settlement[], standingPrices = true): Pendi
 						price: o.price * factor,
 						wait: o.wait,
 						at: o.order!.at,
+						...(o.order!.placedDay !== undefined && { placedDay: o.order!.placedDay }),
+						...(o.order!.readyDay !== undefined && { readyDay: o.order!.readyDay }),
 						keeper: shop.keeper.firstName,
 						surname: shop.keeper.surname,
 						familyId: shop.keeper.familyId,
@@ -110,7 +115,7 @@ export function pendingOrders(towns: Settlement[], standingPrices = true): Pendi
 					}));
 			})
 		)
-		.sort((a, b) => a.at.localeCompare(b.at));
+		.sort((a, b) => (a.readyDay ?? 0) - (b.readyDay ?? 0) || a.at.localeCompare(b.at));
 }
 
 export interface ItemMatch extends Where {

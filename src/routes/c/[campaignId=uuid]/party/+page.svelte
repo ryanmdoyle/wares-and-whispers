@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { applyAction, deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import { formatDay as worldDate, formatWait, getCalendar, relativeDay } from '#lib/calendar.ts';
 	import RumourText from '#lib/components/RumourText.svelte';
 	import { FAMILY_ROLE_LABELS } from '#lib/data/families.ts';
 	import { formatPrice, roundPrice } from '#lib/money.ts';
@@ -85,6 +86,11 @@
 		keeperName({ firstName: first, surname }, families.get(familyId));
 	const ROLES = Object.keys(FAMILY_ROLE_LABELS) as FamilyRole[];
 
+	/** The in-world date, when the campaign keeps one. */
+	const clock = $derived(data.campaign.clock);
+	const cal = $derived(clock && getCalendar(clock.calendar));
+	const worldDay = (n: number, year = false) => (cal ? worldDate(cal, n, { year }) : '');
+
 	/** This party's player link, for the line under the heading. */
 	const link = $derived(data.parties.find((p) => p.id === data.party.id));
 	const linkOpen = $derived(
@@ -111,6 +117,12 @@
 		Everything the party has done in this campaign's saved towns: who they've met and how it went,
 		what they've heard, what they're waiting on, and where to find what they need.
 	</p>
+	{#if clock}
+		<p class="today-note">
+			📅 <strong>{worldDay(clock.today, true)}</strong> ·
+			<a href="{base}/calendar">Calendar and journal</a>
+		</p>
+	{/if}
 	<p class="player-link-note">
 		{#if linkOpen}
 			Player link open until {linkUntil} ·
@@ -226,8 +238,25 @@
 						<span class="muted">
 							from {fullName(o.familyId, o.keeper, o.surname)},
 							<a href={townLink(o.townId, o.shopId)}>{o.shop}</a>
-							in {o.town}. Ordered {formatDay(o.at)}, takes {o.wait}.
+							in {o.town}.
+							{#if clock && o.readyDay !== undefined}
+								Ordered {o.placedDay !== undefined ? worldDay(o.placedDay) : formatDay(o.at)}.
+							{:else}
+								Ordered {formatDay(o.at)}, takes {o.wait}.
+							{/if}
 						</span>
+						{#if clock && cal && o.readyDay !== undefined}
+							{#if o.readyDay <= clock.today}
+								<span class="ready">📦 Ready to collect</span>
+							{:else}
+								<span class="due">
+									Due {worldDay(o.readyDay)} ({relativeDay(o.readyDay, clock.today)}; {formatWait(
+										cal,
+										o.wait
+									)})
+								</span>
+							{/if}
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -527,5 +556,15 @@
 	}
 	.truth-group li {
 		font-size: 0.92rem;
+	}
+	.today-note {
+		margin: 0 0 0.4rem;
+	}
+	.ready {
+		color: var(--good);
+		font-weight: 600;
+	}
+	.due {
+		color: var(--warn);
 	}
 </style>

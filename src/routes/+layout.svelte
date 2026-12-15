@@ -49,6 +49,11 @@
 					},
 					{ href: `/c/${campaignId}/party`, label: 'Party', match: '/c/[campaignId=uuid]/party' },
 					{
+						href: `/c/${campaignId}/calendar`,
+						label: 'Calendar',
+						match: '/c/[campaignId=uuid]/calendar'
+					},
+					{
 						href: `/c/${campaignId}/families`,
 						label: 'Families',
 						match: '/c/[campaignId=uuid]/families'

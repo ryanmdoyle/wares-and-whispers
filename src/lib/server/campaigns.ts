@@ -4,6 +4,7 @@ import { defaultFamiliesAt } from '#lib/data/families.ts';
 import { fromCp, toCp } from '#lib/money.ts';
 import { renderFamily, renderText, tokenizeFamily, tokenizeText } from '#lib/render.ts';
 import type { CustomRumour, Family, FamilyRole, MustHave, RumourMode, Truth } from '#lib/types.ts';
+import { noteArrival } from './calendar.ts';
 import type { Db, DbOrTx } from './db.ts';
 import type { Campaign, MemberRole } from './prisma/client.ts';
 import { TRUTH_FROM_DB, TRUTH_TO_DB } from './rows.ts';
@@ -400,11 +401,11 @@ export async function setPartyTown(
 	partyId: string,
 	townId: string | null
 ) {
-	await requireParty(db, campaignId, partyId);
+	const party = await requireParty(db, campaignId, partyId);
 	if (townId) {
 		const town = await db.town.findFirst({
 			where: { id: townId, campaignId },
-			select: { id: true }
+			select: { id: true, name: true }
 		});
 		if (!town) error(404, 'No such town.');
 		await db.$transaction([
@@ -416,6 +417,13 @@ export async function setPartyTown(
 				update: {}
 			})
 		]);
+		if (party.currentTownId !== townId) {
+			const campaign = await db.campaign.findUniqueOrThrow({
+				where: { id: campaignId },
+				select: { id: true, calendar: true, today: true }
+			});
+			await noteArrival(db, campaign, partyId, town);
+		}
 	} else {
 		await db.party.update({ where: { id: partyId }, data: { currentTownId: null } });
 	}

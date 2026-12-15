@@ -200,6 +200,8 @@ export interface Shop {
 	fixedName?: boolean;
 	/** The party has actually been here. */
 	visited?: boolean;
+	/** The in-world day of its last restock, when the campaign keeps a date. */
+	restockedDay?: number;
 }
 
 /** Something a shop can order in from a bigger town, with a wait. */
@@ -208,7 +210,13 @@ export interface SpecialOrder {
 	price: number;
 	wait: string;
 	/** Set once the party orders it: the day they did (YYYY-MM-DD) and whether they've collected it. */
-	order?: { at: string; collected?: boolean };
+	order?: {
+		at: string;
+		collected?: boolean;
+		/** In-world days (src/lib/calendar.ts), when the campaign keeps a date: ordered and due. */
+		placedDay?: number;
+		readyDay?: number;
+	};
 }
 
 export interface TradeCount {
@@ -239,6 +247,8 @@ export interface Settlement {
 	fromBook?: boolean;
 	/** The DM's own description, shown instead of the size and region blurbs. */
 	description?: string;
+	/** Passing time doesn't restock it (raided, besieged, snowed in). */
+	restockHeld?: boolean;
 }
 
 export interface Campaign {

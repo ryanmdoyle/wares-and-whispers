@@ -1,3 +1,4 @@
+import type { CalendarId } from '#lib/calendar.ts';
 import type { NamePatch } from '#lib/edit.ts';
 import type { Kin, OrderAction } from '#lib/tracking.ts';
 import type {
@@ -30,6 +31,7 @@ export type TownOp =
 	| { op: 'addItem'; shopId: string; item: StockItem }
 	| { op: 'removeItem'; shopId: string; name: string }
 	| { op: 'notes'; notes: string }
+	| { op: 'holdRestocks'; value: boolean }
 	// What the party did
 	| { op: 'visited'; shopId: string; value: boolean }
 	| { op: 'told'; shopId: string; value: boolean }
@@ -51,6 +53,16 @@ export interface TownContext {
 	mustHaves: MustHave[];
 	/** Where the DM changes the town minimums. */
 	minimumsHref: string;
+	/** The campaign's in-world date, when it keeps one. */
+	clock?: TownClock;
+}
+
+/** The in-world date as a town page needs it (see calendar.ts). */
+export interface TownClock {
+	calendar: CalendarId;
+	today: number;
+	/** Shops are due a restock this many days after their last one. Null: only by hand. */
+	restockEvery: number | null;
 }
 
 /** Links for towns that rumours name (see RumourText.svelte), set with Svelte context. */

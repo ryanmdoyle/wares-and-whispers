@@ -1,3 +1,4 @@
+import type { CalendarId } from '#lib/calendar.ts';
 import type { Relation, RegionId, ShopType, StockItem, TierId } from '#lib/types.ts';
 
 /*
@@ -19,10 +20,29 @@ export interface PlayerView {
 	towns: PlayerTown[];
 	/** Rumours the party has heard, newest towns first. Not whether they're true. */
 	heard: { text: string; keeper: string; shop: string; town: string; townId: string }[];
-	/** Special orders the party is waiting on. */
-	orders: { item: string; price: number; wait: string; at: string; shop: string; town: string }[];
+	/** Special orders the party is waiting on. `readyDay` is set when the campaign keeps a date. */
+	orders: {
+		item: string;
+		price: number;
+		wait: string;
+		at: string;
+		shop: string;
+		town: string;
+		readyDay?: number;
+	}[];
 	/** Everything the party has bought, by shop. */
 	bought: { shop: string; town: string; items: { name: string; count: number }[] }[];
+	/** The in-world date, when the campaign keeps one. */
+	clock: PlayerClock | null;
+}
+
+export interface PlayerClock {
+	calendar: CalendarId;
+	today: number;
+	/** What's coming up: festivals, and the events the DM shows players, in towns they know. */
+	upcoming: { day: number; title: string; town?: string; festival?: true }[];
+	/** "Our adventure so far": the journal lines the DM shows players, oldest first. */
+	journal: { day: number; town: string | null; text: string }[];
 }
 
 export interface PlayerTown {
@@ -58,7 +78,10 @@ export interface PlayerShop {
 }
 
 /** The lists that change with almost anything the party does. */
-export type PlayerLists = Pick<PlayerView, 'closesAt' | 'hereId' | 'heard' | 'orders' | 'bought'>;
+export type PlayerLists = Pick<
+	PlayerView,
+	'closesAt' | 'hereId' | 'heard' | 'orders' | 'bought' | 'clock'
+>;
 
 /**
  * A refresh of one town after a change there: the town as the party sees it

@@ -1,8 +1,10 @@
 import { error } from '@sveltejs/kit';
+import { getCalendar, upcoming } from '#lib/calendar.ts';
 import { keeperName } from '#lib/edit.ts';
 import { familyForShop } from '#lib/generator.ts';
 import { fromCp, roundPrice } from '#lib/money.ts';
 import type {
+	PlayerClock,
 	PlayerLists,
 	PlayerShop,
 	PlayerTown,
@@ -12,6 +14,7 @@ import type {
 import { renderText } from '#lib/render.ts';
 import { partyPrices } from '#lib/tracking.ts';
 import type { Family, FamilyRole, Relation, Shop, ShopType, TierId, RegionId } from '#lib/types.ts';
+import { listEvents, listJournal } from './calendar.ts';
 import { campaignFamilies, requireParty } from './campaigns.ts';
 import type { Db, DbOrTx } from './db.ts';
 import { campaignTopic } from './realtime.ts';
@@ -90,7 +93,7 @@ async function partyByToken(db: Db, token: string) {
 					campaignId: true,
 					currentTownId: true,
 					playerLinkExpiresAt: true,
-					campaign: { select: { name: true, standingPrices: true } }
+					campaign: { select: { name: true, standingPrices: true, calendar: true, today: true } }
 				}
 			})
 		: null;
@@ -246,8 +249,41 @@ async function playerTowns(
 	}));
 }
 
-/** Rumours heard (newest first), orders waiting, and everything bought. */
-async function playerLists(db: Db, party: LinkedParty, families: Family[]): Promise<PlayerLists> {
+/** How many days ahead "Coming up" looks. */
+const UPCOMING_DAYS = 45;
+
+/** The date, what's coming up and the journal, as players see them. */
+async function playerClock(
+	db: Db,
+	party: LinkedParty,
+	known: Set<string>
+): Promise<PlayerClock | null> {
+	const { calendar, today } = party.campaign;
+	if (!calendar || today === null) return null;
+	const cal = getCalendar(calendar);
+	const events = (await listEvents(db, party.campaignId, { playersOnly: true })).filter(
+		(e) => !e.townId || known.has(e.townId)
+	);
+	const soon = upcoming(cal, events, today, UPCOMING_DAYS).flatMap((d) => [
+		...(d.festival ? [{ day: d.day, title: d.festival, festival: true as const }] : []),
+		...d.events.map((e) => ({ day: d.day, title: e.title, ...(e.town && { town: e.town }) }))
+	]);
+	const journal = await listJournal(db, party.campaignId, party.id, { playersOnly: true });
+	return {
+		calendar: cal.id,
+		today,
+		upcoming: soon,
+		journal: journal.reverse().map((j) => ({ day: j.day, town: j.town, text: j.text }))
+	};
+}
+
+/** Rumours heard (newest first), orders waiting, everything bought, and the date. */
+async function playerLists(
+	db: Db,
+	party: LinkedParty,
+	families: Family[],
+	known: Set<string>
+): Promise<PlayerLists> {
 	const heard = await db.partyRumour.findMany({
 		where: { partyId: party.id },
 		orderBy: { heardAt: 'desc' },
@@ -273,6 +309,7 @@ async function playerLists(db: Db, party: LinkedParty, families: Family[]): Prom
 			priceCp: true,
 			wait: true,
 			placedAt: true,
+			readyDay: true,
 			keeper: {
 				select: {
 					bargaining: true,
@@ -329,9 +366,11 @@ async function playerLists(db: Db, party: LinkedParty, families: Family[]): Prom
 			wait: o.wait,
 			at: o.placedAt.toISOString().slice(0, 10),
 			shop: renderText(o.shop.name, families),
-			town: o.shop.town.name
+			town: o.shop.town.name,
+			...(o.readyDay !== null && { readyDay: o.readyDay })
 		})),
-		bought: [...bought.values()]
+		bought: [...bought.values()],
+		clock: await playerClock(db, party, known)
 	};
 }
 
@@ -345,7 +384,7 @@ export async function playerView(db: Db, token: string): Promise<PlayerView> {
 		party: party.name,
 		topic: campaignTopic(party.campaignId),
 		towns: await playerTowns(db, party, families, [...known]),
-		...(await playerLists(db, party, families))
+		...(await playerLists(db, party, families, known))
 	};
 }
 
@@ -360,7 +399,7 @@ export async function playerUpdate(db: Db, token: string, townId: string): Promi
 	const families = await campaignFamilies(db, party.campaignId);
 	const [town] = await playerTowns(db, party, families, [townId]);
 	if (!town) return { town: null };
-	return { town, ...(await playerLists(db, party, families)) };
+	return { town, ...(await playerLists(db, party, families, known)) };
 }
 
 /**

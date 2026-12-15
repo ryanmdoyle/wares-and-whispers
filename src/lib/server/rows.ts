@@ -210,7 +210,8 @@ export function shopToRows(
 			position,
 			name: shop.name,
 			nameFixed: Boolean(shop.fixedName),
-			orderable: offersJson(shop)
+			orderable: offersJson(shop),
+			restockedDay: shop.restockedDay ?? null
 		},
 		keeper,
 		...(shop.keeper.rumour && { rumour: rumourRow(shop.keeper.rumour, keeper.id, ctx) }),
@@ -382,7 +383,10 @@ export interface PartyView {
 	/** Ids of the rumours they've heard. */
 	heard: string[];
 	/** Their orders; a shop shows the ones placed with its current keeper. */
-	orders: Pick<SpecialOrder, 'keeperId' | 'itemName' | 'placedAt' | 'collectedAt'>[];
+	orders: Pick<
+		SpecialOrder,
+		'keeperId' | 'itemName' | 'placedAt' | 'collectedAt' | 'placedDay' | 'readyDay'
+	>[];
 }
 
 const NO_PARTY: PartyView = { keepers: [], heard: [], orders: [] };
@@ -419,9 +423,11 @@ function orderFor(orders: PartyView['orders'], keeperId: string, name: string): 
 		.sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime());
 	const order = mine.find((o) => !o.collectedAt) ?? mine[0];
 	if (!order) return undefined;
-	return order.collectedAt
-		? { at: day(order.placedAt), collected: true }
-		: { at: day(order.placedAt) };
+	const view: NonNullable<OrderView['order']> = { at: day(order.placedAt) };
+	if (order.collectedAt) view.collected = true;
+	if (order.placedDay !== null) view.placedDay = order.placedDay;
+	if (order.readyDay !== null) view.readyDay = order.readyDay;
+	return view;
 }
 
 /**
@@ -468,6 +474,7 @@ export function rowsToSettlement(town: TownWithShops, party: PartyView = NO_PART
 		};
 		if (row.nameFixed) shop.fixedName = true;
 		if (record?.metAt) shop.visited = true;
+		if (row.restockedDay !== null) shop.restockedDay = row.restockedDay;
 		return shop;
 	});
 
@@ -488,5 +495,6 @@ export function rowsToSettlement(town: TownWithShops, party: PartyView = NO_PART
 	if (town.dmNotes) settlement.notes = town.dmNotes;
 	if (town.origin === 'book') settlement.fromBook = true;
 	if (town.description) settlement.description = town.description;
+	if (town.restockHeld) settlement.restockHeld = true;
 	return settlement;
 }
