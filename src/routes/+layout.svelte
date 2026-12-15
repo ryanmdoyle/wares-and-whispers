@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { asset, resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import CampaignMenu from '#lib/components/CampaignMenu.svelte';
 	import { titleFor } from '#lib/seo.ts';
 	import { campaigns } from '#lib/stores/campaigns.svelte.ts';
 	import { theme } from '#lib/stores/theme.svelte.ts';
@@ -38,21 +39,30 @@
 	/** Signed in, the pages are the current campaign's; signed out, this browser's. */
 	const campaignId = $derived(data.user ? data.campaignId : null);
 
+	/** What you use at the table, every session. */
 	const links = $derived(
 		campaignId
 			? [
 					{ href: resolve('/'), label: 'Generate', match: '/' },
-					{
-						href: `/c/${campaignId}/towns`,
-						label: 'Saved towns',
-						match: '/c/[campaignId=uuid]/towns'
-					},
+					{ href: `/c/${campaignId}/towns`, label: 'Towns', match: '/c/[campaignId=uuid]/towns' },
 					{ href: `/c/${campaignId}/party`, label: 'Party', match: '/c/[campaignId=uuid]/party' },
 					{
 						href: `/c/${campaignId}/calendar`,
 						label: 'Calendar',
 						match: '/c/[campaignId=uuid]/calendar'
-					},
+					}
+				]
+			: [
+					{ href: resolve('/'), label: 'Generate', match: '/' },
+					{ href: resolve('/towns'), label: 'Towns', match: '/towns' },
+					{ href: resolve('/party'), label: 'Party', match: '/party' }
+				]
+	);
+
+	/** Setting up the campaign, now and then: in the campaign menu. */
+	const setup = $derived(
+		(campaignId
+			? [
 					{
 						href: `/c/${campaignId}/families`,
 						label: 'Families',
@@ -65,19 +75,28 @@
 					},
 					{
 						href: `/c/${campaignId}/settings`,
-						label: 'Campaign',
+						label: 'Settings & player links',
 						match: '/c/[campaignId=uuid]/settings'
 					}
 				]
 			: [
-					{ href: resolve('/'), label: 'Generate', match: '/' },
-					{ href: resolve('/towns'), label: 'Saved towns', match: '/towns' },
-					{ href: resolve('/party'), label: 'Party', match: '/party' },
 					{ href: resolve('/families'), label: 'Families', match: '/families' },
 					{ href: resolve('/rumors'), label: 'Rumors', match: '/rumors' },
-					{ href: resolve('/campaigns'), label: 'Campaigns', match: '/campaigns' }
+					{ href: resolve('/campaigns'), label: 'Campaigns & settings', match: '/campaigns' }
 				]
+		).map((link) => ({ ...link, current: current(link.match) }))
 	);
+
+	/** The campaign menu's campaigns: the account's, or this browser's once it's running. */
+	const menuCampaigns = $derived(
+		campaignId
+			? data.campaigns
+			: hydrated
+				? campaigns.list.map(({ id, name }) => ({ id, name }))
+				: []
+	);
+	const menuCurrent = $derived(campaignId ?? (hydrated ? campaigns.active.id : ''));
+	const menuName = $derived(menuCampaigns.find((c) => c.id === menuCurrent)?.name ?? '');
 
 	function current(match: string) {
 		const id = page.route.id ?? '';
@@ -116,30 +135,18 @@
 				{/each}
 			</nav>
 			<div class="tools">
-				<label class="campaign">
-					<span class="visually-hidden">Campaign</span>
-					{#if campaignId}
-						<select
-							value={campaignId}
-							onchange={(e) => switchCampaign(e.currentTarget.value)}
-							title="Towns, families and used content belong to the campaign"
-						>
-							{#each data.campaigns as c (c.id)}
-								<option value={c.id}>{c.name}</option>
-							{/each}
-						</select>
-					{:else if hydrated}
-						<select
-							value={campaigns.active.id}
-							onchange={(e) => campaigns.select(e.currentTarget.value)}
-							title="Towns, families and used content belong to the campaign"
-						>
-							{#each campaigns.list as c (c.id)}
-								<option value={c.id}>{c.name}</option>
-							{/each}
-						</select>
-					{/if}
-				</label>
+				<CampaignMenu
+					name={menuName}
+					links={setup}
+					campaigns={menuCampaigns}
+					currentId={menuCurrent}
+					onSwitch={(id) => (campaignId ? switchCampaign(id) : campaigns.select(id))}
+					allHref={campaignId ? '/c' : undefined}
+					current={setup.some((l) => l.current)}
+					signOutAction={data.user ? resolve('/logout') : undefined}
+					signInHref={!data.user && data.accounts ? resolve('/login') : undefined}
+					email={data.user?.email}
+				/>
 				{#if hydrated}
 					<button
 						class="theme-toggle"
@@ -167,15 +174,6 @@
 							</svg>
 						{/if}
 					</button>
-				{/if}
-				{#if data.user}
-					<form class="account" method="POST" action={resolve('/logout')}>
-						<button class="btn small" type="submit" title="Signed in as {data.user.email}">
-							Sign out
-						</button>
-					</form>
-				{:else if data.accounts}
-					<a class="btn small" href={resolve('/login')}>Sign in</a>
 				{/if}
 			</div>
 		{/if}
@@ -211,15 +209,16 @@
 		border-bottom: 1px solid var(--line);
 		background: var(--surface);
 	}
+	/* One row: the name, the everyday links, then the campaign menu. */
 	.inner {
 		max-width: 1100px;
 		margin: 0 auto;
 		padding: 0.6rem 1rem;
-		display: flex;
+		display: grid;
+		grid-template-columns: auto 1fr auto;
+		grid-template-areas: 'brand nav tools';
 		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		flex-wrap: wrap;
+		gap: 0.5rem 1.25rem;
 	}
 	.brand {
 		display: flex;
@@ -230,16 +229,46 @@
 		font-weight: 700;
 		color: var(--ink);
 		text-decoration: none;
+		grid-area: brand;
+		white-space: nowrap;
 	}
 	nav {
+		grid-area: nav;
 		display: flex;
-		flex-wrap: wrap;
 		gap: 0.25rem;
 	}
 	.tools {
+		grid-area: tools;
 		display: flex;
 		align-items: center;
+		justify-content: flex-end;
 		gap: 0.5rem;
+	}
+	/*
+	 * Narrow screens: the name and the campaign menu on top, the links in a row
+	 * of their own below that scrolls sideways rather than wrapping or hiding
+	 * behind a menu button (Party and Calendar stay one tap away at the table).
+	 */
+	@media (max-width: 860px) {
+		.inner {
+			grid-template-columns: 1fr auto;
+			grid-template-areas: 'brand tools' 'nav nav';
+			padding-bottom: 0.3rem;
+		}
+		nav {
+			overflow-x: auto;
+			scrollbar-width: none;
+			margin: 0 -1rem;
+			padding: 0 1rem 0.2rem;
+		}
+		nav a {
+			white-space: nowrap;
+		}
+	}
+	@media (max-width: 420px) {
+		.brand {
+			font-size: 1.15rem;
+		}
 	}
 	.theme-toggle {
 		display: inline-flex;
@@ -256,16 +285,6 @@
 	.theme-toggle:hover {
 		background: var(--surface-2);
 		color: var(--ink);
-	}
-	.account {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-	}
-	.campaign select {
-		max-width: 14rem;
-		padding: 0.3rem 2.25rem 0.3rem 0.5rem;
-		font-size: 0.9rem;
 	}
 	nav a {
 		padding: 0.4rem 0.7rem;
